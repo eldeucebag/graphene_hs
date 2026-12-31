@@ -1,0 +1,107 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:graphene:event_envelope",
+  "title": "EventEnvelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id",
+    "seq",
+    "causal_parent",
+    "ts_mono",
+    "ts_wall",
+    "project",
+    "node_id",
+    "kind",
+    "payload",
+    "refs",
+    "actor_binding_ref",
+    "checksum"
+  ],
+  "properties": {
+    "event_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "causal_parent": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ts_mono": {
+      "type": "integer"
+    },
+    "ts_wall": {
+      "type": "integer"
+    },
+    "project": {
+      "type": "string"
+    },
+    "node_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "project.created",
+        "node.created",
+        "node.status",
+        "spec.issued",
+        "asset.registered",
+        "asset.attached",
+        "asset.detached",
+        "drop.written",
+        "claim.sent",
+        "verify.result",
+        "acceptance.run",
+        "view.compiled",
+        "compact.done",
+        "budget.spent",
+        "route.decided",
+        "backend.escalated",
+        "lease.granted",
+        "lease.released",
+        "step.executed",
+        "mutation.committed",
+        "proposal.created",
+        "edge.created",
+        "message.appended",
+        "graph.repaired",
+        "inventory.recorded",
+        "update.delivered",
+        "tool.denied",
+        "sandbox.pool_decided",
+        "memory.promoted",
+        "inbox.consumed",
+        "project.deleted"
+      ]
+    },
+    "payload": {
+      "type": "object"
+    },
+    "refs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "actor_binding_ref": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "checksum": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

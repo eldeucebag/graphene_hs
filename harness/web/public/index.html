@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<title>GRAPHENE — webchat & explorers</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <button id="burger" title="menu" aria-label="menu"><span></span><span></span><span></span></button>
+  <h1><span class="gr">GRAPH</span><span class="ene">ENE</span> <span class="sub">· webchat</span></h1>
+  <span class="stat" id="viewtitle">chat</span>
+  <span style="flex:1"></span>
+  <span class="stat">events <b id="h-events">–</b></span>
+  <span class="stat">mirror seq <b id="h-seq">–</b></span>
+  <span class="pill" id="h-live">connecting…</span>
+</header>
+<div id="scrim"></div>
+
+<nav id="drawer">
+  <h3>workspaces</h3>
+  <div class="navitem" data-nav="chat"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg>Chat</div>
+  <div class="navitem" data-nav="projects"><svg viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z"/></svg>Projects</div>
+  <div id="wstree"></div>
+  <button id="wsnew" class="btn mini wide">+ new session</button>
+  <div class="navitem" data-nav="tasks"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="19" cy="18" r="2.4"/></svg>Tasks</div>
+  <h3>graph</h3>
+  <div class="navitem sub" data-nav="graph-debug"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>Debug</div>
+  <div class="navitem sub" data-nav="graph-nodes"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="8" r="2.4"/><circle cx="10" cy="18" r="2.4"/><path d="M8 7l8 0M7 8l2 8M17 10l-5 6"/></svg>Nodes</div>
+  <div class="navitem sub" data-nav="graph-context"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.2"/><circle cx="6" cy="17" r="2.2"/><circle cx="18" cy="17" r="2.2"/><path d="M12 7v4M12 11l-5 4M12 11l5 4"/></svg>Context</div>
+  <h3>explorers</h3>
+  <div class="navitem" data-nav="skills"><svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></svg>Skills</div>
+  <div class="navitem" data-nav="artifacts"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/></svg>Artifacts</div>
+  <h3>system</h3>
+  <div class="navitem" data-nav="ops"><svg viewBox="0 0 24 24"><path d="M5 12h4l2-6 3 12 2-6h4"/></svg>Ops</div>
+  <div class="navitem" data-nav="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>Settings</div>
+  <div class="dirmeta">projects store sessions —<br>root nodes on the graph</div>
+</nav>
+
+<main id="main">
+  <!-- ============ CHAT (landing) — messages + bottom-anchored composer ============ -->
+  <section class="view" id="view-chat">
+    <div id="msgs"></div>
+    <div id="composer">
+      <textarea class="txt" id="chatin" placeholder="message the model…  (Ctrl+Enter to send)"></textarea>
+      <button class="btn primary" id="chatsend">send</button>
+    </div>
+  </section>
+
+  <!-- ============ PROJECTS ============ -->
+  <section class="view" id="view-projects">
+    <h2 class="vt">projects <span class="note">sessions are root nodes on the context graph</span></h2>
+    <div class="panel">
+      <div style="margin-bottom:var(--sp-3)"><button class="btn primary" id="projnew">+ new project</button></div>
+      <table class="sharp" id="t-proj"><thead><tr>
+        <th class="i">name</th><th class="i">id</th><th class="i num">sessions</th><th class="i num">created</th><th style="width:3.5em"></th>
+      </tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+
+  <!-- ============ GRAPH DEBUG (the original inspector) ============ -->
+  <section class="view" id="view-graph-debug">
+    <main class="ins">
+      <section class="wide">
+        <h2><span>Nodes</span><span class="note" id="n-count"></span></h2>
+        <div class="body"><div class="stack"><div class="ghost" aria-hidden="true"></div>
+          <table class="sharp" id="t-nodes"><thead><tr>
+            <th class="i">id</th><th class="i">kind</th><th class="i">status</th><th class="i">parent</th><th class="i">backend</th><th class="i">binding</th><th class="i num">seq</th>
+          </tr></thead><tbody></tbody></table>
+        </div></div>
+      </section>
+      <section>
+        <h2><span>Recent events</span><span class="note" id="e-note"></span></h2>
+        <div class="body"><div class="stack"><div class="ghost" aria-hidden="true"></div>
+          <table class="sharp" id="t-events"><thead><tr>
+            <th class="i num">seq</th><th class="i">kind</th><th class="i">node</th><th class="i">summary</th>
+          </tr></thead><tbody></tbody></table>
+        </div></div>
+      </section>
+      <section>
+        <h2><span>Edges</span><span class="note" id="edge-count"></span></h2>
+        <div class="body"><div class="stack"><div class="ghost" aria-hidden="true"></div>
+          <table class="sharp" id="t-edges"><thead><tr>
+            <th class="i">src</th><th class="i">kind</th><th class="i">dst</th><th class="i num">seq</th>
+          </tr></thead><tbody></tbody></table>
+        </div></div>
+      </section>
+      <section>
+        <h2><span>Artifacts (CAS)</span><span class="note" id="a-count"></span></h2>
+        <div class="body"><div class="stack"><div class="ghost" aria-hidden="true"></div>
+          <table class="sharp" id="t-art"><thead><tr>
+            <th class="i">hash</th><th class="i">schema</th><th class="i">producer</th><th class="i num">bytes</th>
+          </tr></thead><tbody></tbody></table>
+        </div></div>
+      </section>
+      <section>
+        <h2><span>Leases</span></h2>
+        <div class="body"><div class="stack"><div class="ghost" aria-hidden="true"></div>
+          <table class="sharp" id="t-leases"><thead><tr>
+            <th class="i">id</th><th class="i">resource</th><th class="i">holder</th><th class="i">state</th>
+          </tr></thead><tbody></tbody></table>
+        </div></div>
+      </section>
+      <section class="wide">
+        <h2><span>SQL console</span><span class="note">read-only SELECT/WITH against the mirror</span></h2>
+        <div class="body"><div class="stack"><div class="ghost" aria-hidden="true"></div>
+          <div class="sqlwrap">
+            <textarea class="txt" id="sqlin" placeholder="SELECT kind, COUNT(*) n FROM nodes GROUP BY kind ORDER BY n DESC">SELECT id, kind, status FROM nodes ORDER BY snapshot_seq DESC LIMIT 12</textarea>
+            <button class="btn primary" id="sqlrun">run</button>
+            <div id="sqlout"><div class="empty">run a query…</div></div>
+          </div>
+        </div></div>
+      </section>
+      <section class="wide">
+        <h2><span>Host inventory receipt</span><span class="note">T0.5 grounding</span></h2>
+        <div class="body"><div class="stack"><div class="ghost" aria-hidden="true"></div>
+          <dl class="kv sharp" id="inv"></dl>
+        </div></div>
+      </section>
+      <section class="wide">
+        <h2><span>Last test run</span><span class="note" id="test-note"></span></h2>
+        <div class="body"><div class="stack"><div class="ghost" aria-hidden="true"></div>
+          <table class="sharp" id="t-tests"><thead><tr>
+            <th class="i">id</th><th class="i">test</th><th class="i">result</th><th class="i num">ms</th><th class="i">detail</th>
+          </tr></thead><tbody></tbody></table>
+        </div></div>
+      </section>
+    </main>
+  </section>
+
+  <!-- ============ GRAPH NODES ============ -->
+  <section class="view" id="view-graph-nodes">
+    <h2 class="vt">graph — nodes <span class="note">click a node for details</span></h2>
+    <div id="nodegraph">
+      <div id="gcanvas" class="panel"></div>
+      <div id="gdetail" class="panel"><div class="empty">click a node…</div></div>
+    </div>
+  </section>
+
+  <!-- ============ GRAPH CONTEXT (session tree + run oversight) ============ -->
+  <section class="view" id="view-graph-context">
+    <h2 class="vt">context tree <span class="note">session → tasks → runners · attached skills &amp; souls · run oversight</span></h2>
+    <div id="ctxwrap">
+      <div class="panel" style="flex:1 1 auto;display:flex;flex-direction:column;min-height:0">
+        <select class="txt" id="ctxsel" style="margin-bottom:var(--sp-2)"><option value="">— pick a session —</option></select>
+        <div id="ctxcanvas" style="flex:1;min-height:0;overflow:auto"></div>
+      </div>
+      <div id="ctxdetail" class="panel"><div class="empty">pick a session…</div></div>
+    </div>
+  </section>
+
+  <!-- ============ SKILLS ============ -->
+  <section class="view" id="view-skills">
+    <h2 class="vt">skills <span class="note">asset store — edits register new versions</span></h2>
+    <div id="skwrap">
+      <div id="skillslist" class="panel">
+        <h2 class="ph">skills</h2>
+        <div id="skillsitems"></div>
+        <h2 class="ph" style="margin-top:var(--sp-4)">souls</h2>
+        <div id="soulslist"></div>
+      </div>
+      <div id="skilledit" class="panel"><div class="empty">select a skill…</div></div>
+    </div>
+  </section>
+
+  <!-- ============ ARTIFACTS ============ -->
+  <section class="view" id="view-artifacts">
+    <h2 class="vt">artifacts <span class="note">CAS drops — edits save as new drops</span></h2>
+    <div id="artwrap">
+      <div id="artlist" class="panel"></div>
+      <div id="artview" class="panel"><div class="empty">select an artifact…</div></div>
+    </div>
+  </section>
+
+  <!-- ============ TASKS ============ -->
+  <section class="view" id="view-tasks">
+    <h2 class="vt">tasks <span class="note">agent mode — a loop is only as done as its non-worker verifier says</span></h2>
+    <div id="taskswrap">
+      <div class="panel" id="tasklaunch">
+        <h2 class="ph">launch</h2>
+        <div class="formgrid">
+          <label>goal</label>
+          <textarea class="txt" id="tk-goal" style="min-height:5em" placeholder="what should the worker produce?"></textarea>
+          <label>acceptance command (run by a non-worker; exit 0 = pass)</label>
+          <input class="txt" id="tk-acc" placeholder="test -f hello.txt &amp;&amp; grep -q online hello.txt">
+          <label>max steps</label>
+          <input class="txt" id="tk-steps" type="number" value="8" min="1" max="24">
+          <button class="btn primary" id="tk-launch">▶ launch task</button>
+        </div>
+      </div>
+      <div class="panel" style="flex:1 1 auto;display:flex;flex-direction:column;min-height:0">
+        <h2 class="ph">task graph nodes</h2>
+        <div id="tasklist" style="max-height:34%;overflow-y:auto"></div>
+        <div id="taskdetail" style="flex:1;min-height:0;overflow-y:auto"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ OPS ============ -->
+  <section class="view" id="view-ops">
+    <h2 class="vt">operations <span class="note">the CLI, through the web — long runs are background jobs</span></h2>
+    <div id="opswrap">
+      <div class="panel" id="opsbuttons">
+        <h2 class="ph">run</h2>
+        <div class="opsgrid">
+          <button class="btn" id="op-suite">run gate suite</button>
+          <button class="btn" id="op-snapshot">graph snapshot</button>
+          <button class="btn" id="op-replay">mirror replay</button>
+          <button class="btn" id="op-discover">vm discover</button>
+          <select class="txt" id="op-class">
+            <option value="alpine-musl">alpine-musl</option>
+            <option value="glibc-cloud">glibc-cloud</option>
+          </select>
+          <button class="btn" id="op-golden">vm golden ⟳</button>
+          <button class="btn" id="op-bringup">vm bringup ▶</button>
+          <label class="chk"><input type="checkbox" id="op-gpu"> attach dGPU (policy-gated)</label>
+          <input class="txt" id="op-binding" placeholder="probe binding (optional)">
+          <label class="chk"><input type="checkbox" id="op-full"> full probe</label>
+          <button class="btn" id="op-probe">model probe</button>
+        </div>
+      </div>
+      <div class="panel" style="flex:1 1 auto;display:flex;flex-direction:column;min-height:0">
+        <h2 class="ph">jobs</h2>
+        <div id="jobslist" style="max-height:30%;overflow-y:auto"></div>
+        <pre class="term" id="joblog" style="flex:1;min-height:0;overflow:auto">select a job…</pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ SETTINGS ============ -->
+  <section class="view" id="view-settings">
+    <h2 class="vt">settings — api providers <span class="note">keys live in 0600 files, never in the ledger</span></h2>
+    <div id="provwrap">
+      <div id="provlist" class="panel"></div>
+      <div id="provedit" class="panel">
+        <h2 class="ph">add provider</h2>
+        <div class="formgrid">
+          <label>name<input class="txt" id="pv-name" placeholder="e.g. nim, openai, polystrata"></label>
+          <label>base_url<input class="txt" id="pv-url" placeholder="https://…/v1"></label>
+          <label>model<input class="txt" id="pv-model" placeholder="model id"></label>
+          <label>api key<input class="txt" id="pv-key" placeholder="stored 0600, never ledgered"></label>
+          <label>timeout_ms<input class="txt" id="pv-timeout" placeholder="300000"></label>
+        </div>
+        <button class="btn primary" id="pv-add">add provider</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span id="f-proj"></span> · webchat writes receipted lanes
+  (<code>project.created</code>, <code>node.created</code>, <code>message.appended</code>) ·
+  <a href="/api/health">health</a> · <a href="/api/web/projects">projects</a> ·
+  <a href="/api/providers">providers</a> · <a href="/WEBAPP.md">plan</a>
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>

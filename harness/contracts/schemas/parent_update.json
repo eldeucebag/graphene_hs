@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:graphene:parent_update",
+  "title": "ParentUpdate",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id","task_id","type","summary","artifact_refs","notes_drop_ref","claims","verification_receipts","counters"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^upd_"},
+    "task_id": {"type": "string"},
+    "type": {"type": "string", "enum": ["status","artifact_ready","blocker","decision_request","memory_proposed"]},
+    "summary": {"type": "string"},
+    "artifact_refs": {"type": "array", "items": {"type": "string"}},
+    "notes_drop_ref": {"type": ["string","null"]},
+    "claims": {"type": "array", "items": {"type": "object"}},
+    "verification_receipts": {"type": "array", "items": {"type": "string"}},
+    "counters": {"type": "object"}
+  }
+}

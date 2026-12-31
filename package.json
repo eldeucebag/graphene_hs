@@ -1,0 +1,22 @@
+{
+  "name": "graphene-hs",
+  "version": "0.1.0",
+  "description": "Graphene harness — typed project graph substrate (M0: durability layer)",
+  "type": "module",
+  "bin": {
+    "graphene": "./harness/cli/graphene.js"
+  },
+  "scripts": {
+    "test": "node harness/cli/graphene.js test",
+    "serve": "node harness/cli/graphene.js serve"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
+    "ajv": "^8.17.1",
+    "js-yaml": "^4.1.0",
+    "quickjs-emscripten": "^0.32.0"
+  }
+}

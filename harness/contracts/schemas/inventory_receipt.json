@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:graphene:inventory_receipt",
+  "title": "InventoryReceipt",
+  "description": "Host discovery receipt (T0.5). Every backend/GPU lease decision must trace to a field here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["receipt_id","ts_wall","host","engines","gpus","kvm","config_hash"],
+  "properties": {
+    "receipt_id": {"type": "string", "minLength": 1},
+    "ts_wall": {"type": "integer"},
+    "host": {
+      "type": "object",
+      "required": ["hostname","platform","release","arch","cpus","totalmem"],
+      "properties": {
+        "hostname": {"type": "string"},
+        "platform": {"type": "string"},
+        "release": {"type": "string"},
+        "arch": {"type": "string"},
+        "cpus": {"type": "integer", "minimum": 1},
+        "totalmem": {"type": "integer", "minimum": 1}
+      }
+    },
+    "engines": {
+      "type": "object",
+      "properties": {
+        "podman": {"type": ["string","null"]},
+        "docker": {"type": ["string","null"]},
+        "node": {"type": ["string","null"]},
+        "git": {"type": ["string","null"]}
+      }
+    },
+    "gpus": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name","memory_total_mib","driver"],
+        "properties": {
+          "name": {"type": "string"},
+          "memory_total_mib": {"type": ["integer","null"]},
+          "driver": {"type": ["string","null"]},
+          "uuid": {"type": ["string","null"]}
+        }
+      }
+    },
+    "kvm": {"type": "boolean"},
+    "config_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

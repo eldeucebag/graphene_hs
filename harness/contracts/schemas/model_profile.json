@@ -1,0 +1,64 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:graphene:model_profile",
+  "title": "ModelProfile",
+  "description": "Grounded, never remembered (§4.8). Every field traces to a receipt.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["binding_id","model_identity","runtime","hardware","context_limit","tokenizer_hash","capabilities","cost_latency","profile_key"],
+  "properties": {
+    "binding_id": {"type": "string", "minLength": 1},
+    "model_identity": {
+      "type": "object",
+      "required": ["value","source","receipt_ref"],
+      "properties": {
+        "value": {"type": "string"},
+        "source": {"type": "string", "enum": ["shard_header","request_spec","runtime_counters"]},
+        "receipt_ref": {"type": "string", "minLength": 1}
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "required": ["name","version","receipt_ref"],
+      "properties": {
+        "name": {"type": "string"},
+        "version": {"type": "string"},
+        "receipt_ref": {"type": "string"}
+      }
+    },
+    "hardware": {
+      "type": "object",
+      "required": ["signature","counters_ref"],
+      "properties": {
+        "signature": {"type": "string"},
+        "counters_ref": {"type": "string"}
+      }
+    },
+    "context_limit": {
+      "type": "object",
+      "required": ["value","basis","receipt_ref"],
+      "properties": {
+        "value": {"type": "integer", "minimum": 1},
+        "basis": {"type": "string", "enum": ["configured","measured"]},
+        "receipt_ref": {"type": "string"}
+      }
+    },
+    "tokenizer_hash": {"type": "string"},
+    "capabilities": {
+      "type": "object",
+      "properties": {
+        "tool_call_validity": {"type": ["number","null"]},
+        "recall_at_depth": {"type": "array"},
+        "edit_reliability": {"type": ["number","null"]},
+        "planning_depth": {"type": ["integer","null"]},
+        "task_class_results": {"type": "array"}
+      }
+    },
+    "cost_latency": {
+      "type": "object",
+      "required": ["measured_refs"],
+      "properties": {"measured_refs": {"type": "array", "items": {"type": "string"}}}
+    },
+    "profile_key": {"type": "string", "pattern": "^sha256:"}
+  }
+}

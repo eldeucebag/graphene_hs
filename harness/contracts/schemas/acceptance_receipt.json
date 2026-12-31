@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:graphene:acceptance_receipt",
+  "title": "AcceptanceReceipt",
+  "description": "substrate is mandatory (§4.6): results comparable only within identical substrate + config hash.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["acceptance_id","task_id","kind","runner","executed_by_node","substrate","result","output_ref","counters","repeats","variance"],
+  "properties": {
+    "acceptance_id": {"type": "string", "pattern": "^ac_"},
+    "task_id": {"type": "string"},
+    "kind": {"type": "string", "enum": ["test","runner","validator","instrumentation.run","state.assert","ui.assert","scene.assert","frame.assert","sim.run","asset.validate","perf.assert"]},
+    "runner": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": {"type": "string", "enum": ["deterministic","verifier"]},
+        "binding_ref": {"type": ["string","null"]},
+        "version": {"type": ["string","null"]}
+      }
+    },
+    "executed_by_node": {"type": "string", "minLength": 1},
+    "substrate": {
+      "type": "object",
+      "required": ["class","target_os"],
+      "properties": {
+        "class": {"type": "string", "enum": ["host-proc","container","vm-cpu","vm-gpu","android","wasm"]},
+        "image_hash": {"type": ["string","null"]},
+        "target_os": {"type": "string"},
+        "gpu": {"type": ["string","null"], "enum": ["none","passthrough",null]},
+        "host_receipt_ref": {"type": ["string","null"]},
+        "exclusive": {"type": "boolean"}
+      }
+    },
+    "result": {"type": "string", "enum": ["pass","fail"]},
+    "output_ref": {"type": ["string","null"], "pattern": "^drop://"},
+    "counters": {"type": "object"},
+    "repeats": {"type": "integer", "minimum": 1},
+    "variance": {}
+  }
+}

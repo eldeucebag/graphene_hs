@@ -1,0 +1,137 @@
+# Graphene harness — policy defaults (plan §18). All values are policy, not measurements.
+# The sha256 of this file is hashed into every run receipt; two runs are comparable
+# only when their config hashes match.
+
+budgets:
+  context_use_ratio: 0.70
+  output_reserve: 4096
+  tool_reserve: 2048
+  slot_caps: {state: 0.15, evidence: 0.25, inbox: 0.10, recent: 0.30}
+  asset_class_caps: {soul: 1500, agent: 1500, skill_body: 2500}
+  memory_resident_cap: 4000
+
+limits:
+  spawn_depth: 2
+  fanout: 4
+  repair_retries: 2
+  step_retries: 2
+  no_progress_window: 3
+  heartbeat_timeout_ms: 120000
+  lease_ttl_ms: 300000
+  script_timeout_ms: 30000
+  script_inner_call_cap: 200
+  sandbox_memory_mb: 128
+
+pressure:
+  soft_thresholds: [0.70, 0.90]
+  inject_via: tool_result
+
+compaction:
+  trigger_ratio: 0.80
+  recall_gate: 0.90
+  tiers: [trim, summarize, rebuild]
+  on_summary_failure: rebuild
+
+verification:
+  enabled_tiers: [structural, evidence, consistency, semantic]
+  semantic_sampling_rate: 0.10
+
+routing:
+  tier_order: [deterministic, local_small, local_large, external_api]
+  escalation_after_failures: 2
+  parity_threshold: 0.95
+
+backends:
+  default: container
+  # engine is selectable: 'podman' | 'docker' | 'auto'. 'auto' probes engine_prefer
+  # in order and picks the first runnable one. Both engines are first-class.
+  container:
+    engine: auto
+    engine_prefer: [podman, docker]
+    rootless: true
+    network_build: allowlist
+    network_test: off
+    warm_pool_per_image: 2
+    resource_caps: {memory: 2g, cpus: 2}
+  host_proc: {allowed_commands: [lint, test, typecheck, git]}
+  vm: {enabled: false, gpu_pool_from: host_inventory_receipt}
+  android: {enabled: false, provider: avd-host}
+
+integration:
+  auto_merge_on_pass: false
+  auto_merge_classes: [tests, docs, lint]
+  regression_suite_ref: null
+
+graph:
+  fsync_batch: 32
+  snapshot_interval: 500
+  sqlite_jitter_ms: [20, 150]
+
+assets:
+  staleness_days: 30
+  archive_days: 90
+  ablation_required_for_retention: true
+
+sensors:
+  ocr_engine: tesseract
+  ocr_upgrade_margin: 0.10
+  scene_vlm_sampling_rate: 0.10
+  quiescence_stable_frames: 3
+
+perf:
+  exclusive_host: true
+  repeats: 5
+  max_variance_ratio: 0.10
+
+# M6 model registry. Endpoints for probes + router. A binding's profile_key
+# (hash of model identity, runtime, hardware signature, decoding config)
+# invalidates the profile and forces re-measurement on any change (§4.8, §12.2).
+# api keys are referenced, never inlined: api_key_env (process env) or
+# api_key_file + api_key_var (read at call time, never logged).
+models:
+  default_binding: polystrata-local
+  tier_order: [deterministic, local_small, local_large, external_api]
+  bindings:
+    # Live tier (owner decision 2026-12-29): strata-poly on :8080, measured
+    # working end-to-end. It is a reasoning model — thinking is disabled
+    # per-request via extra_body. Measured 2026-12-29: cold prefill ~3.6 s/token,
+    # warm decode ~0.6 tok/s, ~15 s on a cached minimal prompt — so the
+    # per-call timeout is generous and the default probe set is minimal
+    # (`graphene probe --full` for the config depths below).
+    - id: polystrata-local
+      tier: local_large
+      # 600s per call: degraded-cold decode was measured at 0.2 tok/s under
+      # long uptime — a 26-token native tool call ran past a 300s client budget
+      # and was mis-scored as tool_call_validity 0 while the server was mid-call
+      # and succeeding (confirmed: identical request returns 200 + tool_calls
+      # in 45s when warm). Warm calls run 45–80s; 600s covers the cold tail.
+      timeout_ms: 600000
+      extra_body: {reasoning_effort: 'off'}
+      endpoint:
+        base_url: http://127.0.0.1:8080/v1
+        model: qwen4-35b-a3b-ud-iq2_xs
+        # local server, no key
+    - id: local-router
+      tier: local_small
+      endpoint:
+        base_url: http://127.0.0.1:11434/v1
+        model: qwen3vl_8b_heretic-Q4_K_M
+    # NIM disabled 2026-12-30: four distinct nvapi- keys were each rejected
+    # (401 "Unauthorized access", Nvcf-Error-Source: upstream_status) on every
+    # completion, while /v1/models answered 200 — even for a deliberately
+    # garbage key, so the account lacks inference entitlement, not a
+    # model-specific problem. Owner key kept at ~/.config/graphene/nim_key
+    # (chmod 600, raw form). Re-enable with a key that returns 200 on a
+    # completion:
+    # - id: nim-external
+    #   tier: external_api
+    #   endpoint:
+    #     base_url: https://integrate.api.nvidia.com/v1
+    #     model: qwen/qwen4-35b-a3b
+    #     api_key_file_raw: ~/.config/graphene/nim_key
+  # measured capability probes are expensive on slow local tiers; run them on
+  # demand (graphene probe) rather than every boot. parity_threshold gates T7.1.
+  probes:
+    parity_threshold: 0.95
+    recall_depths: [2, 5, 10]
+    edit_fixtures: 5

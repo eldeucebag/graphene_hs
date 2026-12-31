@@ -1,0 +1,26 @@
+node_modules/
+project/runs/fixtures/
+*.tmp
+npm-debug.log*
+
+# VM golden-image artifacts: large binaries stay out of git; the recipe
+# records (*.golden.json) carry the hashes + paths as provenance and are
+# tracked. Bases/seeds/disks/initrds are reproducible from pinned recipes.
+project/images/*.img
+project/images/*.qcow2
+project/images/*.tar.gz
+project/images/build-alpine/
+project/images/alpine-vmlinuz-lts
+project/images/alpine-initramfs.img
+project/images/.seed-*.yml
+# Runtime state — never part of the published source: receipts, CAS blobs,
+# the ledger/mirror, task workspaces, per-task VM artifacts, provider config
+# (keys live outside the ledger by design), and golden-image records (they
+# carry host paths; the recipes in harness/vm/golden.js are the provenance).
+project/runs/
+project/blobs/
+project/graph/
+project/workspaces/
+project/images/
+project/providers.json
+project/.providers-keys/

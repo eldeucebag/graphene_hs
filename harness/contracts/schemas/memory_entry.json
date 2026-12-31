@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:graphene:memory_entry",
+  "title": "MemoryEntry",
+  "description": "Provenance-tagged assertion (§13). Append-only; every entry carries producer, evidence refs, scope, confidence. Staleness is a flag, never deletion.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id","ns","namespace_id","key","value","producer","task","evidence_refs","scope","confidence","supersedes","stale"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^mem_"},
+    "ns": {"type": "string", "enum": ["project","task"]},
+    "namespace_id": {"type": "string", "minLength": 1},
+    "key": {"type": ["string","null"]},
+    "value": {"type": "string", "minLength": 1},
+    "producer": {"type": "string", "minLength": 1},
+    "task": {"type": ["string","null"]},
+    "evidence_refs": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+    "scope": {"type": "string", "enum": ["project","task","agent"]},
+    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    "supersedes": {"type": ["string","null"]},
+    "stale": {"type": "boolean"},
+    "tags": {"type": "array", "items": {"type": "string"}}
+  }
+}

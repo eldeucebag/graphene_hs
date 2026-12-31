@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:graphene:asset_manifest",
+  "title": "AssetManifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["asset_id","version_hash","class","scope","precedence","purpose","triggers",
+               "required_tools","conflicts_with","depends_on","tiers","tokenizer_hash",
+               "ablation_ref","origin","status","supersedes"],
+  "properties": {
+    "asset_id": {"type": "string", "pattern": "^(soul|agent|skill)://"},
+    "version_hash": {"type": "string", "pattern": "^sha256:"},
+    "class": {"type": "string", "enum": ["soul","agent","skill"]},
+    "scope": {"type": "string", "enum": ["project","task","agent"]},
+    "precedence": {"type": "integer"},
+    "purpose": {"type": "string"},
+    "triggers": {"type": "array", "items": {"type": "string"}},
+    "required_tools": {"type": "array", "items": {"type": "string"}},
+    "conflicts_with": {"type": "array", "items": {"type": "string"}},
+    "depends_on": {"type": "array", "items": {"type": "string"}},
+    "tiers": {
+      "type": "object",
+      "required": ["index"],
+      "properties": {
+        "index": {
+          "type": "object",
+          "required": ["tokens"],
+          "properties": {"tokens": {"type": ["integer","null"]}}
+        },
+        "body": {
+          "type": ["object","null"],
+          "required": ["ref","tokens"],
+          "properties": {"ref": {"type": "string"}, "tokens": {"type": ["integer","null"]}}
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["ref","tokens"],
+            "properties": {"ref": {"type": "string"}, "tokens": {"type": ["integer","null"]}}
+          }
+        }
+      }
+    },
+    "tokenizer_hash": {"type": "string"},
+    "ablation_ref": {"type": ["string","null"]},
+    "origin": {
+      "type": "object",
+      "required": ["author"],
+      "properties": {
+        "author": {"type": "string"},
+        "license": {"type": ["string","null"]},
+        "source_ref": {"type": ["string","null"]}
+      }
+    },
+    "status": {"type": "string", "enum": ["active","stale","archived"]},
+    "supersedes": {"type": ["string","null"]}
+  }
+}

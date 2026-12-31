@@ -1,0 +1,74 @@
+{
+  "binding_id": "polystrata-local",
+  "profile": {
+    "binding_id": "polystrata-local",
+    "model_identity": {
+      "value": "qwen4-35b-a3b-ud-iq2_xs",
+      "source": "request_spec",
+      "receipt_ref": "cas://sha256:6557d9f66198b8a55116ada3fcfab58752887a87b189b40c243586759e1a8dd1"
+    },
+    "runtime": {
+      "name": "http://127.0.0.1:8080/v1",
+      "version": "unreported",
+      "receipt_ref": "cas://sha256:8e5f4662d174b9cb7d08c0ef548c06be96aff0aee243991b534911ecab3f3958"
+    },
+    "hardware": {
+      "signature": "Intel(R) Core(TM) i5-4570 CPU @ 3.20GHz|4cores|NVIDIA GeForce GTX 1070",
+      "counters_ref": "cas://sha256:6ba7338c5c4c39af34a4ee9c37c392a0bd83b4f11e1ae38a5f7cbebdcce78cec"
+    },
+    "context_limit": {
+      "value": 32768,
+      "basis": "configured",
+      "receipt_ref": "cas://sha256:6557d9f66198b8a55116ada3fcfab58752887a87b189b40c243586759e1a8dd1"
+    },
+    "tokenizer_hash": "unknown",
+    "capabilities": {
+      "tool_call_validity": 1,
+      "recall_at_depth": [
+        {
+          "depth": 2,
+          "recall": 1,
+          "n": 1
+        }
+      ],
+      "edit_reliability": 1,
+      "planning_depth": null,
+      "task_class_results": []
+    },
+    "cost_latency": {
+      "measured_refs": [
+        "measured://latency?n=3&avg_ms=13361",
+        "measured://calls?n=3"
+      ]
+    },
+    "profile_key": "sha256:828e24f0af91dd3935e59cb09a67bc4166a481b547bf235b978e745fa155d18b"
+  },
+  "probe_results": {
+    "tokenizer_hash": "unknown",
+    "capabilities": {
+      "tool_call_validity": 1,
+      "recall_at_depth": [
+        {
+          "depth": 2,
+          "recall": 1,
+          "n": 1
+        }
+      ],
+      "edit_reliability": 1,
+      "planning_depth": null,
+      "task_class_results": []
+    },
+    "cost_latency_refs": [
+      "measured://latency?n=3&avg_ms=13361",
+      "measured://calls?n=3"
+    ],
+    "failures": []
+  },
+  "inventory": {
+    "receipt_id": "inv_e9f1970d-5684-484b-adf1-f58b4b7ce719",
+    "hash": "6ba7338c5c4c39af34a4ee9c37c392a0bd83b4f11e1ae38a5f7cbebdcce78cec"
+  },
+  "measured_at": "2026-12-30T04:21:33.872Z",
+  "wall_ms": 40083,
+  "config_hash": "b4716e7304e3953a4cf0a2613d71f25c5dd1174bc288e6fee4d63db5401d24ce"
+}

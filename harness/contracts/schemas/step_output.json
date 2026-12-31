@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:graphene:step_output",
+  "title": "StepOutput",
+  "description": "Model-facing grammar (§4.2). Exactly one variant per step.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["variant"],
+  "properties": {
+    "variant": {"type": "string", "enum": ["tool_call","decompose","claim"]},
+    "name": {"type": "string"},
+    "args": {"type": "object"},
+    "subtasks": {"type": "array", "items": {"type": "object"}},
+    "claim": {"type": "object"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"variant": {"const": "tool_call"}}, "required": ["variant"]},
+      "then": {"required": ["variant","name","args"], "not": {"anyOf": [{"required": ["subtasks"]},{"required": ["claim"]}]}},
+      "properties": {"name": {"enum": [
+        "ctx.fetch","ctx.request_skill","graph.query","recall.query","mem.propose",
+        "fs.read","fs.apply_diff","fs.list","run.tests","run.runner","script.run",
+        "task.report","task.update","task.block","task.spawn","backend.request",
+        "ui.screenshot","ui.click","ui.type","android.input","android.uia_dump",
+        "perf.trace","perf.counters"
+      ]}}
+    },
+    {
+      "if": {"properties": {"variant": {"const": "decompose"}}, "required": ["variant"]},
+      "then": {"required": ["variant","subtasks"]}
+    },
+    {
+      "if": {"properties": {"variant": {"const": "claim"}}, "required": ["variant"]},
+      "then": {"required": ["variant","claim"]}
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:graphene:context_manifest",
+  "title": "ContextManifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["step_ref","view_spec_hash","graph_snapshot_seq","slots","omitted","pins","prefix_hash","token_accounting","cache_counters"],
+  "properties": {
+    "step_ref": {"type": "string", "minLength": 1},
+    "view_spec_hash": {"type": "string", "pattern": "^sha256:"},
+    "graph_snapshot_seq": {"type": "integer", "minimum": 0},
+    "slots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name","selector_hash","items","cap","used"],
+        "properties": {
+          "name": {"type": "string"},
+          "selector_hash": {"type": "string"},
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["ref","hash","tokens"],
+              "properties": {
+                "ref": {"type": "string"},
+                "hash": {"type": "string"},
+                "tokens": {"type": ["integer","null"]}
+              }
+            }
+          },
+          "cap": {"type": "integer"},
+          "used": {"type": "integer"}
+        }
+      }
+    },
+    "omitted": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ref","reason"],
+        "properties": {
+          "ref": {"type": "string"},
+          "reason": {"type": "string", "enum": ["budget","rank","conflict","scope"]}
+        }
+      }
+    },
+    "pins": {"type": "array", "items": {"type": "string"}},
+    "prefix_hash": {"type": "string", "pattern": "^sha256:"},
+    "token_accounting": {
+      "type": "object",
+      "required": ["tokenizer_hash","basis"],
+      "properties": {
+        "tokenizer_hash": {"type": "string"},
+        "basis": {"type": "string", "enum": ["tokenizer","server_counters","estimate"]},
+        "estimate_error_bound": {"type": ["integer","null"]}
+      }
+    },
+    "cache_counters": {
+      "type": "object",
+      "required": ["read","write"],
+      "properties": {
+        "read": {"type": ["integer","null"]},
+        "write": {"type": ["integer","null"]}
+      }
+    }
+  }
+}

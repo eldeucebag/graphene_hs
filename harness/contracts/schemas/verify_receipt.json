@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:graphene:verify_receipt",
+  "title": "VerifyReceipt",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["receipt_id","message_ref","tier","check_id","checker","result","findings","evidence_refs","input_hashes","counters"],
+  "properties": {
+    "receipt_id": {"type": "string", "minLength": 1},
+    "message_ref": {"type": "string", "pattern": "^event://"},
+    "tier": {"type": "string", "enum": ["structural","evidence","consistency","semantic"]},
+    "check_id": {"type": "string", "minLength": 1},
+    "checker": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": {"type": "string", "enum": ["deterministic","runner","model"]},
+        "binding_ref": {"type": ["string","null"]},
+        "version": {"type": ["string","null"]}
+      }
+    },
+    "result": {"type": "string", "enum": ["pass","fail","needs_review"]},
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code"],
+        "properties": {
+          "code": {"type": "string"},
+          "field": {"type": ["string","null"]},
+          "detail_ref": {"type": ["string","null"]}
+        }
+      }
+    },
+    "evidence_refs": {"type": "array", "items": {"type": "string"}},
+    "input_hashes": {"type": "array", "items": {"type": "string"}},
+    "counters": {
+      "type": "object",
+      "properties": {
+        "duration_ms": {"type": ["integer","null"]},
+        "tokens": {"type": ["integer","null"]}
+      }
+    }
+  }
+}

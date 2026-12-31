@@ -131,11 +131,11 @@ config.yaml  model endpoints + harness defaults (example values)
 ## Model serving policy
 
 PolyStrata (`strata-poly`, :8080) is the only inference stack for this fleet.
-llama.cpp — the K0B0L `llama-server` router on :11434, OpenAI-compatible — is
-the **optional backup** for models `strata-poly` cannot run: add it as a
-binding in `config.yaml` (or a provider in the webapp's Settings) and the
-router, task loops, and chat follow the same rules. **Ollama is never used**;
-the :11434 endpoint is llama-server, not an ollama daemon.
+llama.cpp is the **secondary stack**: the fallback for models
+`strata-poly` cannot run, on this machine's GPU (reserved exclusively for
+inference). **Ollama is never used.** The former k0b0l llama-server router is
+**deprecated** — do not bind to it; a clean GPU-backed llama.cpp deployment is
+the sanctioned secondary.
 
 ## Status
 

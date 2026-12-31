@@ -90,10 +90,11 @@ perf:
 # invalidates the profile and forces re-measurement on any change (§4.8, §12.2).
 # api keys are referenced, never inlined: api_key_env (process env) or
 # api_key_file + api_key_var (read at call time, never logged).
-# Model serving policy (owner, 2026-12-31): PolyStrata (strata-poly) ONLY.
-# llama.cpp (K0B0L llama-server, :11434, OpenAI-compatible) is the OPTIONAL
-# backup for models strata-poly cannot run — add it as a binding below when
-# needed. Ollama is never used on this fleet.
+# Model serving policy (owner, 2026-12-31): PolyStrata (strata-poly) primary.
+# llama.cpp is the secondary stack (GPU-backed; the GPU is exclusive to
+# inference) for models strata-poly cannot run — add as a binding when needed.
+# Ollama is never used. The former k0b0l llama-server router is deprecated:
+# do not bind to its :11434 endpoint or its models.
 models:
   default_binding: polystrata-local
   # optional dedicated worker binding for task loops (owner knob): when set,

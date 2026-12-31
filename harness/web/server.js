@@ -619,7 +619,7 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
           tokens: Number(body.budget?.tokens ?? 400_000), tool_calls: Number(body.budget?.tool_calls ?? 60),
           wall_ms: Number(body.budget?.wall_ms ?? 3_600_000), spawn_depth: 2, fanout: 4,
         },
-        required_assets: [], allowed_tools: ['fs.read', 'fs.list', 'fs.apply_diff', 'run.tests'],
+        required_assets: [], allowed_tools: ['fs.read', 'fs.list', 'fs.write', 'fs.apply_diff', 'run.tests'],
         backend: { class: 'host-proc', target_os: 'linux', image_ref: null, escalation_reason: null, gpu_required: false, exclusive_host: false },
         model_requirements: { capabilities_ref: 'profile://local-small', context_tokens_min: 32000 },
         deliverables: [], escalation_policy: 'blocked_on_failure', view_spec_ref: 'viewspec://default',
@@ -665,13 +665,111 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
       const steps = events.filter((e) => e.node_id === id && (e.kind === 'step.executed' || e.kind === 'tool.denied')).map((e) => ({ seq: e.seq, kind: e.kind, payload: e.payload }));
       // acceptance receipts are emitted on the RUNNER node; match by task_id
       const receipts = events.filter((e) => e.kind === 'acceptance.run' && (e.payload?.task_id === id || e.node_id === id)).map((e) => ({ seq: e.seq, payload: e.payload }));
+      // per-turn compiled context: the exact view sent to the model, as drops
+      const viewEvents = events.filter((e) => e.node_id === id && e.kind === 'view.compiled');
+      let views = [];
+      if (viewEvents.length) {
+        const d = openGraph();
+        try {
+          views = viewEvents.map((e) => {
+            const m = /^drop:\/\/sha256:([0-9a-f]{64})$/.exec(e.payload?.view_ref ?? '');
+            let view = null;
+            if (m) { const b = d.cas.get(m[1]); view = b ? b.toString('utf8') : null; }
+            return { step: e.payload?.step ?? null, view_hash: e.payload?.view_hash ?? null, view };
+          });
+        } finally { d.close(); }
+      }
       json(res, 200, {
         id,
         goal: specEv?.payload?.spec?.goal ?? '',
         status: statusEv?.payload?.status ?? 'unknown',
-        steps, receipts,
+        steps, receipts, views,
         workspace: 'workspaces/' + id,
       });
+    },
+
+    // ---- skill self-authoring from a completed run (gated by Learning) ----
+    // The run's own receipts are the evidence: spawnReview -> propose
+    // (skill.create, citing acceptance receipts) -> root curation publishes.
+    // Ungated publish is impossible: no receipts, no proposal; no evidence
+    // ref, no publish.
+    'POST /api/tasks/:id/author-skill': async (req, res, url, params) => {
+      const id = decodeURIComponent(params.id);
+      const body = await readBody(req).catch(() => ({}));
+      const { events } = readEvents(0);
+      const specEv = events.filter((e) => e.node_id === id && e.kind === 'spec.issued').pop();
+      const statusEv = events.filter((e) => e.node_id === id && e.kind === 'node.status').pop();
+      if (statusEv?.payload?.status !== 'done') return json(res, 409, { error: 'task is not done — skills are distilled from completed runs' });
+      const spec = specEv?.payload?.spec ?? {};
+      const receipts = events.filter((e) => e.kind === 'acceptance.run' && (e.payload?.task_id === id || e.node_id === id));
+      const steps = events.filter((e) => e.node_id === id && e.kind === 'step.executed');
+      const evidence = receipts.map((e) => e.payload?.output_ref).filter(Boolean);
+      if (!evidence.length) return json(res, 409, { error: 'no acceptance receipts to cite — the learning gate refuses unverified lessons' });
+      const rootId = events.filter((e) => e.node_id === id && e.kind === 'node.created').pop()?.payload?.parent ?? 'root_1';
+      const slug = String(body.name || 'task-' + id.replace(/^task_/, '')).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || ('task-' + id);
+      const toolNames = [...new Set(steps.map((s) => s.payload?.name ?? s.payload?.kind).filter(Boolean))];
+      const procedure = steps
+        .filter((s) => (s.payload?.ok ?? true) !== false)
+        .map((s, i) => `${i + 1}. ${s.payload?.name ?? s.payload?.kind}${s.payload?.args ? ' ' + JSON.stringify(s.payload.args).slice(0, 120) : ''} → ok`)
+        .join('\n');
+      const pitfalls = [
+        ...steps.filter((s) => s.payload?.ok === false).map((s) => `- failed step: ${s.payload?.name ?? s.payload?.kind} — ${String(s.payload?.error ?? '').slice(0, 160)}`),
+        ...receipts.filter((r) => r.payload?.result !== 'pass').map((r) => `- acceptance ${r.payload?.acceptance_id} ended ${r.payload?.result} (exit ${r.payload?.exit_code})`),
+      ].join('\n') || '- none recorded';
+      const bodyMd = [
+        `# ${spec.goal || slug}`,
+        '',
+        `Distilled from completed run \`${id}\` (ledger-derived, deterministic).`,
+        '',
+        '## When to use',
+        `- similar goal: ${spec.goal || slug}`,
+        '',
+        '## Procedure that passed',
+        procedure || '(no tool steps recorded)',
+        '',
+        '## Commands',
+        (spec.acceptance ?? []).map((a) => `- \`${a.runner_ref}\` → ${a.expected}`).join('\n') || '- (none)',
+        '',
+        '## Pitfalls seen',
+        pitfalls,
+        '',
+        '## Tools used',
+        toolNames.map((t) => `- ${t}`).join('\n') || '- (none)',
+        '',
+        '## Provenance',
+        `- task: ${id}`,
+        `- evidence: ${evidence.join(', ')}`,
+        '- authored via webapp owner curation through the Learning gate',
+        '',
+      ].join('\n');
+      const core = {
+        asset_id: 'skill://' + slug, class: 'skill', scope: 'project',
+        purpose: spec.goal || slug,
+        triggers: String(spec.goal || slug).toLowerCase().split(/\W+/).filter((w) => w.length > 4).slice(0, 8),
+        required_tools: toolNames,
+      };
+      const { Learning } = await import('../assets/learning.js');
+      const d = openGraph();
+      try {
+        const learning = new Learning(d);
+        const td = d.cas.put(Buffer.from(JSON.stringify({
+          task: id, goal: spec.goal, steps: steps.length,
+          receipts: receipts.map((r) => ({ id: r.payload?.acceptance_id, result: r.payload?.result, exit: r.payload?.exit_code })),
+        }), 'utf8'));
+        const transcriptRef = `drop://sha256:${td.hash}`;
+        const review = learning.spawnReview({ rootNode: rootId, taskId: id, transcriptRef, acceptanceRefs: evidence });
+        const prop = learning.propose({
+          reviewNode: review.reviewId, kind: 'skill.create',
+          payload: { core, body: bodyMd, origin: { author: 'webapp-curation', license: null, source_ref: null }, references: [] },
+          evidenceRefs: evidence, transcriptRef,
+        });
+        const cur = learning.curate({ proposalId: prop.proposal_id, rootId, decision: 'publish', evidenceRef: evidence[0], reason: 'owner curation via webapp' });
+        json(res, 200, {
+          skill: cur?.asset?.asset_id ?? core.asset_id,
+          version: cur?.asset?.version_hash ?? null,
+          proposal: prop.proposal_id,
+        });
+      } finally { d.close(); }
     },
 
     // ---- context tree: session-scoped context/skill/soul view + run oversight

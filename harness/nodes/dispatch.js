@@ -22,6 +22,7 @@ export const TOOL_HINTS = [
   'fs.read {path} -> file content',
   'fs.list {path?} -> directory entries',
   'fs.apply_diff {path, diff} -> apply a unified diff (single file; context lines must match exactly)',
+  'fs.write {path, content} -> create or overwrite a file in the workspace (overwrites archive the prior body)',
   'run.tests {cmd: ["python3","test_x.py"]} -> run a command in the workspace; ok = exit 0',
 ].join('\n');
 
@@ -139,9 +140,12 @@ export async function runTaskLoop({
     }
 
     const view = buildView(spec, steps, { window: viewWindow });
+    // persist the exact context sent to the model so runs can be audited
+    // turn-by-turn (webapp renders think/body with chat highlighting)
+    const vdrop = daemon.cas.put(Buffer.from(view.goal, 'utf8'));
     daemon.emit('view.compiled', {
       node_id: loop.id,
-      payload: { step, view_hash: 'sha256:' + sha256(view.goal) },
+      payload: { step, view_hash: 'sha256:' + sha256(view.goal), view_ref: `drop://sha256:${vdrop.hash}` },
     });
 
     const r = await generate({ nodeId: loop.id, view, daemon, budget });

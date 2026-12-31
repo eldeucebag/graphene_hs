@@ -2,7 +2,7 @@
 // runner. Grants-gated (may() is the only door), idempotent (committed
 // results replay, never re-execute — §11.4), bounded results (inline excerpt
 // + full payload to CAS — the single rule that keeps transcripts clean).
-import { join, resolve, relative, isAbsolute } from 'node:path';
+import { join, resolve, relative, isAbsolute, dirname } from 'node:path';
 import { readFileSync, writeFileSync, readdirSync, mkdirSync, existsSync } from 'node:fs';
 import { stableStringify, sha256 } from '../util.js';
 
@@ -132,6 +132,7 @@ export class ToolBroker {
       if (name === 'fs.read') result = this._read(args);
       else if (name === 'fs.list') result = this._list(args);
       else if (name === 'fs.apply_diff') result = this._applyDiff(nodeId, args);
+      else if (name === 'fs.write') result = this._write(nodeId, args);
       else if (name === 'run.tests') result = await this._runTests(args);
       else throw new ToolError(`unknown tool: ${name}`);
     } catch (e) {
@@ -188,6 +189,22 @@ export class ToolBroker {
       ok: true, path,
       before_hash: 'sha256:' + sha256(Buffer.from(before, 'utf8')),
       after_hash: 'sha256:' + sha256(Buffer.from(after, 'utf8')),
+    };
+  }
+
+  // create-or-overwrite inside the workspace; overwrites archive the prior
+  // body to CAS first (archive, never delete — same discipline as diffs)
+  _write(nodeId, { path, content } = {}) {
+    if (typeof path !== 'string' || !path) throw new ToolError('fs.write requires {path, content}');
+    if (typeof content !== 'string') throw new ToolError('fs.write requires {path, content}');
+    const abs = this._inside(path);
+    const existed = existsSync(abs);
+    if (existed) this._drop(Buffer.from(readFileSync(abs, 'utf8'), 'utf8'), { producer: nodeId, schema: 'file_backup' });
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, content, 'utf8');
+    return {
+      ok: true, path, created: !existed, bytes: content.length,
+      after_hash: 'sha256:' + sha256(Buffer.from(content, 'utf8')),
     };
   }
 

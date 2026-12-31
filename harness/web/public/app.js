@@ -722,6 +722,59 @@ function ctxDetail(id) {
   el.innerHTML = `<h2 class="vt">${esc(id)}</h2><div class="s">acceptance runner node — executes verification commands outside the worker</div>`;
 }
 
+/* ── per-turn context audit: split the compiled view into governing
+   directives ("think") and working context ("body"), render with chat
+   highlighting so a run's prompts can be read and adjusted ── */
+function splitView(view) {
+  const lines = String(view ?? '').split('\n');
+  const first = lines.findIndex((l) => /^(Goal: |Constraints:|Acceptance|Tools:|Recent steps)/.test(l));
+  const cut = first < 0 ? lines.length : first;
+  const soul = lines.slice(0, cut).join('\n').trim();
+  const sec = { goal: [], constraints: [], acceptance: [], tools: [], recent: [] };
+  let cur = 'goal';
+  for (let i = cut; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^Goal: /.test(l)) cur = 'goal';
+    else if (/^Constraints:/.test(l)) cur = 'constraints';
+    else if (/^Acceptance/.test(l)) cur = 'acceptance';
+    else if (/^Tools:/.test(l)) cur = 'tools';
+    else if (/^Recent steps/.test(l)) cur = 'recent';
+    sec[cur].push(l);
+  }
+  const pick = (k) => sec[k].join('\n').trim();
+  return {
+    think: [soul, pick('constraints'), pick('acceptance'), pick('tools')].filter(Boolean).join('\n\n'),
+    body: [pick('goal'), pick('recent')].filter(Boolean).join('\n\n'),
+  };
+}
+function renderTurnsInto(host, views) {
+  if (!host) return;
+  host.innerHTML = '';
+  if (!views?.length) { host.innerHTML = '<div class="empty">context not persisted for this run (pre-audit)</div>'; return; }
+  for (const v of views) {
+    const s = splitView(v.view ?? '');
+    const turn = document.createElement('div');
+    turn.style.cssText = 'margin-bottom:var(--sp-3)';
+    turn.innerHTML = `
+      <div class="collapse open">
+        <div class="collapse-head"><span class="chev">▸</span><span class="s">turn ${v.step ?? '?'} · ${esc(short(v.view_hash ?? '', 14))}</span></div>
+        <div class="collapse-inner">
+          <div class="collapse open" style="margin-top:var(--sp-2)">
+            <div class="collapse-head"><span class="chev">▸</span><span class="ph" style="margin:0">think — directives the model was given</span></div>
+            <div class="collapse-inner think-body"></div>
+          </div>
+          <div class="collapse open" style="margin-top:var(--sp-2)">
+            <div class="collapse-head"><span class="chev">▸</span><span class="ph" style="margin:0">body — working context it saw</span></div>
+            <div class="collapse-inner body-md"></div>
+          </div>
+        </div>
+      </div>`;
+    turn.querySelector('.think-body').appendChild(renderContent(s.think, 'assistant'));
+    turn.querySelector('.body-md').appendChild(renderContent(s.body, 'assistant'));
+    host.appendChild(turn);
+  }
+}
+
 /* ══ TASKS — agent mode: loops launched, watched, receipted ══ */
 let tasksTimer = null;
 async function tasksEnter() {
@@ -760,7 +813,22 @@ async function taskOpen(id, quiet) {
       <div class="collapse-head"><span class="chev">▸</span><span class="ph" style="margin:0">acceptance receipts (${t.receipts.length})</span></div>
       <div class="collapse-inner">${t.receipts.map((r) => `<div class="s" style="margin-bottom:var(--sp-1)"><span class="kchip">${r.seq}</span> ${esc(JSON.stringify(r.payload ?? {}).slice(0, 220))}</div>`).join('') || `<div class="empty">none yet${running ? ' — loop running' : ''}</div>`}</div>
     </div>
+    <div class="collapse open" style="margin-top:var(--sp-3)">
+      <div class="collapse-head"><span class="chev">▸</span><span class="ph" style="margin:0">context per turn (${(t.views || []).length})</span></div>
+      <div class="collapse-inner" id="tk-views"></div>
+    </div>
     ${running ? '<div class="spin">loop running — refreshing…</div>' : ''}`;
+  renderTurnsInto($('#tk-views'), t.views);
+  if (t.status === 'done') {
+    const b = document.createElement('button'); b.className = 'btn'; b.textContent = '✎ author skill from this run';
+    b.addEventListener('click', async () => {
+      b.disabled = true;
+      try { const r = await send('POST', '/api/tasks/' + encodeURIComponent(t.id) + '/author-skill', {}); alert('skill published: ' + r.skill); }
+      catch (e) { alert('author-skill failed: ' + e.message); }
+      b.disabled = false;
+    });
+    el.appendChild(b);
+  }
   if (!quiet) $$('#tasklist .art').forEach((x) => x.classList.toggle('active', x.dataset.id === id));
   presentDetail($('#taskdetail'));
 }

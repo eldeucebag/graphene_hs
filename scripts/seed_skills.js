@@ -64,6 +64,27 @@ const SKILLS = [
     triggers: ['develop', 'fix', 'implement', 'apply_diff', 'task loop', 'acceptance'],
     required_tools: ['fs.read', 'fs.apply_diff', 'run.tests'],
   },
+  {
+    id: 'skill://dev-rust',
+    file: 'harness/skills/dev-rust.md',
+    purpose: 'Rust tasks: prototype test-first, debug via rustc/tests, visually verify through a VM tier.',
+    triggers: ['rust', 'cargo', 'rustc', 'cargo test', 'prototype', 'debug'],
+    required_tools: ['fs.read', 'fs.apply_diff', 'run.tests'],
+  },
+  {
+    id: 'skill://dev-python',
+    file: 'harness/skills/dev-python.md',
+    purpose: 'Python tasks: prototype test-first, debug via pytest, visually verify through a VM tier.',
+    triggers: ['python', 'pytest', 'pip', 'venv', 'prototype', 'debug'],
+    required_tools: ['fs.read', 'fs.apply_diff', 'run.tests'],
+  },
+  {
+    id: 'skill://dev-nodejs',
+    file: 'harness/skills/dev-nodejs.md',
+    purpose: 'Node.js tasks: prototype test-first (node --test), debug via stack traces, visually verify through a VM tier.',
+    triggers: ['node', 'nodejs', 'npm', 'node --test', 'javascript', 'typescript', 'prototype', 'debug'],
+    required_tools: ['fs.read', 'fs.apply_diff', 'run.tests'],
+  },
 ];
 
 const d = new GraphDaemon(root);

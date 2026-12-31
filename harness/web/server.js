@@ -172,6 +172,71 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
     return job;
   }
 
+  // Launch one task run as a background job. A run that decomposes spawns its
+  // children through this same path (depth-capped by the parent budget's
+  // spawn_depth, fanout-capped); children inherit the session channel so all
+  // reports land in one chat. The loop never spawns — the wrapper does.
+  function launchTaskJob({ goal, accCmd, maxSteps = 10, session = null, budget = null, depth = 0 }) {
+    const id = 'task_' + uuid().slice(0, 8);
+    const ws = join(projectRoot, 'workspaces', id);
+    mkdirSync(ws, { recursive: true });
+    const d0 = openGraph();
+    let intentHash;
+    try { intentHash = d0.cas.put(Buffer.from(goal, 'utf8')).hash; } finally { d0.close(); }
+    const spec = {
+      id, parent: 'root_1', goal,
+      raw_intent_ref: 'drop://sha256:' + intentHash,
+      constraints: [], assumptions: [], open_questions: [],
+      acceptance: [{ id: 'ac_1', kind: 'test', runner_ref: accCmd, expected: 'exit 0', threshold: null }],
+      budget: {
+        tokens: Number(budget?.tokens ?? 400_000), tool_calls: Number(budget?.tool_calls ?? 60),
+        wall_ms: Number(budget?.wall_ms ?? 3_600_000), spawn_depth: 2, fanout: 4,
+        ...(budget ?? {}),
+      },
+      session, // user-facing context: reports post here; chat replies steer
+      required_assets: [], allowed_tools: ['fs.read', 'fs.list', 'fs.write', 'fs.apply_diff', 'run.tests'],
+      backend: { class: 'host-proc', target_os: 'linux', image_ref: null, escalation_reason: null, gpu_required: false, exclusive_host: false },
+      model_requirements: { capabilities_ref: 'profile://local-small', context_tokens_min: 32000 },
+      deliverables: [], escalation_policy: 'blocked_on_failure', view_spec_ref: 'viewspec://default',
+    };
+    const job = startFnJob('agent task ' + id, 'runTaskLoop ' + id, async (push) => {
+      const d = openGraph();
+      try {
+        if (!d.state.nodes.root_1) d.emit('node.created', { node_id: 'root_1', payload: { kind: 'Root', status: 'running', spec: null } });
+        const budgetLedger = new BudgetLedger(d, spec.budget);
+        const gb = new GrantBroker();
+        gb.grant(id, spec.allowed_tools);
+        const broker = new ToolBroker(d, { workspaceRoot: ws, grants: gb, hostProc: new HostProcBackend({ workspaceRoot: ws }) });
+        const loop = new TaskLoop(d, { budget: budgetLedger, grants: gb, id, spec });
+        loop.admit();
+        push('admitted ' + id + '  workspace=' + ws + '\n');
+        const result = await runTaskLoop({
+          daemon: d, loop, broker, spec, budget: budgetLedger, maxSteps, depth,
+          generate: (a) => generateStep({ ...a, router: modelStack.router, registry: modelStack.reg, profiles: modelStack.profiles, requirements: {}, maxTokens: 256, repairRetries: 2 }),
+        });
+        push('steps: ' + result.steps.map((s) => (s.kind === 'tool' ? `tool:${s.name}:${s.ok}` : s.kind)).join(', ') + '\n');
+        push('receipts: ' + JSON.stringify(result.receipts.map((r) => ({ ac: r.acceptance_id, result: r.result, by: r.executed_by_node }))) + '\n');
+        if (!result.done && result.reason === 'decomposed' && Array.isArray(result.children) && result.children.length) {
+          const cap = Number(spec.budget.spawn_depth ?? 2);
+          const fanout = Number(spec.budget.fanout ?? 4);
+          if (depth + 1 <= cap) {
+            for (const k of result.children.slice(0, fanout)) {
+              const child = launchTaskJob({
+                goal: k.goal, accCmd: k.acceptance_cmd || accCmd, maxSteps,
+                session: spec.session, budget: spec.budget, depth: depth + 1,
+              });
+              push('child task ' + child.id + ' spawned (depth ' + (depth + 1) + '): ' + k.goal.slice(0, 80) + '\n');
+            }
+          } else {
+            push('decompose cap reached (depth ' + depth + ', cap ' + cap + ') — children not spawned\n');
+          }
+        }
+        return { task: id, done: result.done, reason: result.reason ?? null, status: loop.status, steps: result.steps.length, children: result.children?.length ?? 0, spent: budgetLedger.spent(id) };
+      } finally { d.close(); }
+    });
+    return { id, job };
+  }
+
   function clientForActive() {
     const provs = loadProviders();
     const active = (provs.providers ?? []).find((p) => p.id === provs.active);
@@ -617,49 +682,14 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
       const accCmd = String(body.acceptance_cmd ?? '').trim();
       if (!goal) return json(res, 400, { error: 'goal is required' });
       if (!accCmd) return json(res, 400, { error: 'acceptance_cmd is required — done is only as real as its verifier (a non-worker runner command)' });
-      const id = 'task_' + uuid().slice(0, 8);
-      const ws = join(projectRoot, 'workspaces', id);
-      mkdirSync(ws, { recursive: true });
-      const d0 = openGraph();
-      let intentHash;
-      try { intentHash = d0.cas.put(Buffer.from(goal, 'utf8')).hash; } finally { d0.close(); }
-      const spec = {
-        id, parent: 'root_1', goal,
-        raw_intent_ref: 'drop://sha256:' + intentHash,
-        constraints: [], assumptions: [], open_questions: [],
-        acceptance: [{ id: 'ac_1', kind: 'test', runner_ref: accCmd, expected: 'exit 0', threshold: null }],
-        budget: {
-          tokens: Number(body.budget?.tokens ?? 400_000), tool_calls: Number(body.budget?.tool_calls ?? 60),
-          wall_ms: Number(body.budget?.wall_ms ?? 3_600_000), spawn_depth: 2, fanout: 4,
-        },
-        session: body.session ?? null, // user-facing context: reports post here; chat replies steer
-        required_assets: [], allowed_tools: ['fs.read', 'fs.list', 'fs.write', 'fs.apply_diff', 'run.tests'],
-        backend: { class: 'host-proc', target_os: 'linux', image_ref: null, escalation_reason: null, gpu_required: false, exclusive_host: false },
-        model_requirements: { capabilities_ref: 'profile://local-small', context_tokens_min: 32000 },
-        deliverables: [], escalation_policy: 'blocked_on_failure', view_spec_ref: 'viewspec://default',
-      };
-      const maxSteps = Math.min(24, Math.max(1, Number(body.max_steps ?? 10)));
-      const job = startFnJob('agent task ' + id, 'runTaskLoop ' + id, async (push) => {
-        const d = openGraph();
-        try {
-          if (!d.state.nodes.root_1) d.emit('node.created', { node_id: 'root_1', payload: { kind: 'Root', status: 'running', spec: null } });
-          const budget = new BudgetLedger(d, spec.budget);
-          const gb = new GrantBroker();
-          gb.grant(id, spec.allowed_tools);
-          const broker = new ToolBroker(d, { workspaceRoot: ws, grants: gb, hostProc: new HostProcBackend({ workspaceRoot: ws }) });
-          const loop = new TaskLoop(d, { budget, grants: gb, id, spec });
-          loop.admit();
-          push('admitted ' + id + '  workspace=' + ws + '\n');
-          const result = await runTaskLoop({
-            daemon: d, loop, broker, spec, budget, maxSteps,
-            generate: (a) => generateStep({ ...a, router: modelStack.router, registry: modelStack.reg, profiles: modelStack.profiles, requirements: {}, maxTokens: 256, repairRetries: 2 }),
-          });
-          push('steps: ' + result.steps.map((s) => (s.kind === 'tool' ? `tool:${s.name}:${s.ok}` : s.kind)).join(', ') + '\n');
-          push('receipts: ' + JSON.stringify(result.receipts.map((r) => ({ ac: r.acceptance_id, result: r.result, by: r.executed_by_node }))) + '\n');
-          return { task: id, done: result.done, reason: result.reason ?? null, status: loop.status, steps: result.steps.length, spent: budget.spent(id) };
-        } finally { d.close(); }
+      const { id, job } = launchTaskJob({
+        goal, accCmd,
+        maxSteps: Math.min(24, Math.max(1, Number(body.max_steps ?? 10))),
+        session: body.session ?? null,
+        budget: body.budget ?? null,
+        depth: 0,
       });
-      json(res, 200, { job: job.id, task: id, workspace: ws, spec_goal: goal });
+      json(res, 200, { job: job.id, task: id, workspace: 'workspaces/' + id, spec_goal: goal });
     },
 
     'GET /api/tasks': (req, res) => {

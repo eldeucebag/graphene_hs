@@ -82,7 +82,8 @@
         "memory.promoted",
         "inbox.consumed",
         "project.deleted",
-        "steering.injected"
+        "steering.injected",
+        "task.decomposed"
       ]
     },
     "payload": {

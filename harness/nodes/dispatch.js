@@ -153,7 +153,7 @@ function reportToSession(daemon, spec, text) {
 
 export async function runTaskLoop({
   daemon, loop, generate, broker, spec,
-  maxSteps = 12, viewWindow = 6, budget = null, runnerNode = null,
+  maxSteps = 12, viewWindow = 6, budget = null, runnerNode = null, depth = 0,
 }) {
   if (!spec?.acceptance?.length) throw new DispatchError('spec requires acceptance — nothing can verify done');
   if (!['admitted', 'running'].includes(loop.status)) {
@@ -287,8 +287,27 @@ export async function runTaskLoop({
     }
 
     if (so.variant === 'decompose') {
-      steps.push({ kind: 'decompose', note: 'spawn gating not wired in this loop — feedback as observation' });
-      continue;
+      // plan → task tree: children are spawned by the caller (server job
+      // wrapper) through the same launch path, depth-capped by the parent
+      // budget's spawn_depth. The loop itself never spawns.
+      const kids = (Array.isArray(so.payload?.tasks) ? so.payload.tasks : [])
+        .filter((k) => k && typeof k.goal === 'string' && k.goal.trim())
+        .slice(0, 6)
+        .map((k) => ({ goal: String(k.goal).trim(), acceptance_cmd: k.acceptance_cmd ? String(k.acceptance_cmd) : null }));
+      const cap = Number(budget?.spawnDepth ?? spec.budget?.spawn_depth ?? 2);
+      if (!kids.length) {
+        steps.push({ kind: 'decompose', note: 'decompose payload carried no usable tasks' });
+        continue;
+      }
+      if (depth + 1 > cap) {
+        steps.push({ kind: 'decompose', note: `spawn cap reached (depth ${depth}, cap ${cap}) — children folded back as observations` });
+        continue;
+      }
+      daemon.emit('task.decomposed', {
+        node_id: loop.id,
+        payload: { parent: loop.id, depth, children: kids },
+      });
+      return { done: false, reason: 'decomposed', children: kids, steps, receipts: [], runner: runner.id };
     }
   }
 

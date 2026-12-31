@@ -50,17 +50,23 @@
 
   <!-- ============ PROJECTS ============ -->
   <section class="view" id="view-projects">
-    <h2 class="vt">projects <span class="note">sessions are root nodes on the context graph</span></h2>
-    <div class="panel">
-      <div style="margin-bottom:var(--sp-3)"><button class="btn primary" id="projnew">+ new project</button></div>
-      <table class="sharp" id="t-proj"><thead><tr>
-        <th class="i">name</th><th class="i">id</th><th class="i num">sessions</th><th class="i num">created</th><th style="width:3.5em"></th>
-      </tr></thead><tbody></tbody></table>
+    <h2 class="vt">projects <span class="note">your projects — each one holds its chat sessions</span></h2>
+    <div class="bento">
+      <div class="panel span-all">
+        <table class="sharp" id="t-proj"><thead><tr>
+          <th class="i">name</th><th class="i">id</th><th class="i num">sessions</th><th class="i num">created</th><th style="width:3.5em"></th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+      <div class="panel">
+        <h2 class="ph">start a new one</h2>
+        <button class="btn primary wide" id="projnew">+ new project</button>
+      </div>
     </div>
   </section>
 
   <!-- ============ GRAPH DEBUG (the original inspector) ============ -->
   <section class="view" id="view-graph-debug">
+    <h2 class="vt">debug <span class="note">the raw record: every event, node and artifact — plus a read-only SQL console</span></h2>
     <main class="ins">
       <section class="wide">
         <h2><span>Nodes</span><span class="note" id="n-count"></span></h2>
@@ -131,52 +137,52 @@
 
   <!-- ============ GRAPH NODES ============ -->
   <section class="view" id="view-graph-nodes">
-    <h2 class="vt">graph — nodes <span class="note">click a node for details</span></h2>
-    <div id="nodegraph">
+    <h2 class="vt">graph — nodes <span class="note">every node and edge in the harness graph — click one to inspect it</span></h2>
+    <div id="nodegraph" class="sidegrid">
       <div id="gcanvas" class="panel"></div>
-      <div id="gdetail" class="panel"><div class="empty">click a node…</div></div>
+      <div id="gdetail" class="panel detail"><div class="empty">click a node…</div></div>
     </div>
   </section>
 
   <!-- ============ GRAPH CONTEXT (session tree + run oversight) ============ -->
   <section class="view" id="view-graph-context">
-    <h2 class="vt">context tree <span class="note">session → tasks → runners · attached skills &amp; souls · run oversight</span></h2>
-    <div id="ctxwrap">
+    <h2 class="vt">context tree <span class="note">one session's tree: its tasks, checkers, and the rulebooks they used</span></h2>
+    <div id="ctxwrap" class="sidegrid">
       <div class="panel" style="flex:1 1 auto;display:flex;flex-direction:column;min-height:0">
         <select class="txt" id="ctxsel" style="margin-bottom:var(--sp-2)"><option value="">— pick a session —</option></select>
         <div id="ctxcanvas" style="flex:1;min-height:0;overflow:auto"></div>
       </div>
-      <div id="ctxdetail" class="panel"><div class="empty">pick a session…</div></div>
+      <div id="ctxdetail" class="panel detail"><div class="empty">pick a session…</div></div>
     </div>
   </section>
 
   <!-- ============ SKILLS ============ -->
   <section class="view" id="view-skills">
-    <h2 class="vt">skills <span class="note">asset store — edits register new versions</span></h2>
-    <div id="skwrap">
+    <h2 class="vt">skills <span class="note">the instruction documents workers read — edit, version, restore</span></h2>
+    <div id="skwrap" class="sidegrid">
       <div id="skillslist" class="panel">
         <h2 class="ph">skills</h2>
         <div id="skillsitems"></div>
         <h2 class="ph" style="margin-top:var(--sp-4)">souls</h2>
         <div id="soulslist"></div>
       </div>
-      <div id="skilledit" class="panel"><div class="empty">select a skill…</div></div>
+      <div id="skilledit" class="panel detail"><div class="empty">select a skill…</div></div>
     </div>
   </section>
 
   <!-- ============ ARTIFACTS ============ -->
   <section class="view" id="view-artifacts">
-    <h2 class="vt">artifacts <span class="note">CAS drops — edits save as new drops</span></h2>
-    <div id="artwrap">
+    <h2 class="vt">artifacts <span class="note">stored content — outputs, patches, files — saved once, forever</span></h2>
+    <div id="artwrap" class="sidegrid">
       <div id="artlist" class="panel"></div>
-      <div id="artview" class="panel"><div class="empty">select an artifact…</div></div>
+      <div id="artview" class="panel detail"><div class="empty">select an artifact…</div></div>
     </div>
   </section>
 
   <!-- ============ TASKS ============ -->
   <section class="view" id="view-tasks">
-    <h2 class="vt">tasks <span class="note">agent mode — a loop is only as done as its non-worker verifier says</span></h2>
-    <div id="taskswrap">
+    <h2 class="vt">tasks — agent mode <span class="note">launch an AI worker and watch it work; a task is done only when an independent checker passes</span></h2>
+    <div id="taskswrap" class="bento three">
       <div class="panel" id="tasklaunch">
         <h2 class="ph">launch</h2>
         <div class="formgrid">
@@ -189,18 +195,18 @@
           <button class="btn primary" id="tk-launch">▶ launch task</button>
         </div>
       </div>
-      <div class="panel" style="flex:1 1 auto;display:flex;flex-direction:column;min-height:0">
-        <h2 class="ph">task graph nodes</h2>
-        <div id="tasklist" style="max-height:34%;overflow-y:auto"></div>
-        <div id="taskdetail" style="flex:1;min-height:0;overflow-y:auto"></div>
+      <div class="panel">
+        <h2 class="ph">running & finished tasks</h2>
+        <div id="tasklist" style="max-height:26em;overflow-y:auto"></div>
       </div>
+      <div id="taskdetail" class="panel detail"><div class="empty">pick a task to watch it…</div></div>
     </div>
   </section>
 
   <!-- ============ OPS ============ -->
   <section class="view" id="view-ops">
-    <h2 class="vt">operations <span class="note">the CLI, through the web — long runs are background jobs</span></h2>
-    <div id="opswrap">
+    <h2 class="vt">operations <span class="note">the command line from the browser — long jobs run in the background and stream their logs</span></h2>
+    <div id="opswrap" class="bento">
       <div class="panel" id="opsbuttons">
         <h2 class="ph">run</h2>
         <div class="opsgrid">
@@ -220,19 +226,22 @@
           <button class="btn" id="op-probe">model probe</button>
         </div>
       </div>
-      <div class="panel" style="flex:1 1 auto;display:flex;flex-direction:column;min-height:0">
+      <div class="panel">
         <h2 class="ph">jobs</h2>
-        <div id="jobslist" style="max-height:30%;overflow-y:auto"></div>
-        <pre class="term" id="joblog" style="flex:1;min-height:0;overflow:auto">select a job…</pre>
+        <div id="jobslist" style="max-height:16em;overflow-y:auto"></div>
+      </div>
+      <div class="panel span-all">
+        <h2 class="ph">job log</h2>
+        <pre class="term" id="joblog" style="max-height:30em;overflow:auto">select a job…</pre>
       </div>
     </div>
   </section>
 
   <!-- ============ SETTINGS ============ -->
   <section class="view" id="view-settings">
-    <h2 class="vt">settings — api providers <span class="note">keys live in 0600 files, never in the ledger</span></h2>
-    <div id="provwrap">
-      <div id="provlist" class="panel"></div>
+    <h2 class="vt">settings — API providers <span class="note">where the model lives; keys stay in protected files and never enter the log</span></h2>
+    <div id="provwrap" class="bento">
+      <div id="provlist" class="panel span-all"></div>
       <div id="provedit" class="panel">
         <h2 class="ph">add provider</h2>
         <div class="formgrid">

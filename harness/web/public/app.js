@@ -23,6 +23,58 @@ async function send(method, path, body) {
 /* ── state ── */
 const S = { projects: [], project: null, session: null, messages: [], poll: null, skillSel: null, provs: [] };
 
+/* ── layout & motion: desktop = wide side panels · phone = stacked + bottom sheets ── */
+const MQ_COMPACT = matchMedia('(max-width: 47.99em)');
+let layoutCheckT = null;
+function applyLayout() {
+  const want = MQ_COMPACT.matches ? 'compact' : 'wide';
+  document.body.dataset.layout = want;
+  // widening the window dismisses any open bottom sheet
+  if (want === 'wide') $$('.sheeting').forEach((el) => el.classList.remove('sheeting', 'open'));
+  // self-converging: engines can settle viewport metrics after the triggering
+  // event, so re-read shortly after and re-apply if the state drifted
+  clearTimeout(layoutCheckT);
+  layoutCheckT = setTimeout(() => {
+    const now = MQ_COMPACT.matches ? 'compact' : 'wide';
+    if (now !== document.body.dataset.layout) applyLayout();
+  }, 250);
+}
+if (MQ_COMPACT.addEventListener) MQ_COMPACT.addEventListener('change', applyLayout);
+// resize + a delayed re-read: engines can settle viewport metrics after the event
+window.addEventListener('resize', () => { applyLayout(); setTimeout(applyLayout, 150); });
+// root-element observer: catches viewport changes some engines report nowhere else
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => applyLayout()).observe(document.documentElement);
+// slow heartbeat: last-resort convergence for engines that fire no viewport events
+setInterval(applyLayout, 2000);
+// staggered card entrances inside bento/side grids
+function stagger(scope) {
+  (scope || document).querySelectorAll('.bento, .sidegrid').forEach((g) => {
+    [...g.children].forEach((c, i) => c.style.setProperty('--i', i));
+  });
+}
+// on phones, detail panels slide up as bottom sheets; on desktop they sit beside
+function presentDetail(el) {
+  if (!el) return;
+  if (MQ_COMPACT.matches) {
+    el.classList.add('sheeting');
+    // next tick so the sheeted (off-screen) state paints first, then slides in
+    setTimeout(() => el.classList.add('open'), 30);
+    if (!el.querySelector('.sheet-close')) {
+      const b = document.createElement('button');
+      b.className = 'sheet-close'; b.textContent = '×'; b.title = 'close';
+      b.addEventListener('click', () => el.classList.remove('open'));
+      el.prepend(b);
+    }
+  } else {
+    el.classList.remove('sheeting', 'open');
+  }
+}
+// collapsible sections (delegated — works for JS-rendered markup too)
+document.addEventListener('click', (e) => {
+  const head = e.target.closest('.collapse-head');
+  if (head) head.parentElement.classList.toggle('open');
+});
+
 /* ── ghost splotches (debug view) ── */
 function syncGhost(sharp) {
   const ghost = sharp.parentElement.querySelector('.ghost');
@@ -40,6 +92,7 @@ function nav(hash) {
   $$('.navitem').forEach((n) => n.classList.toggle('active', n.dataset.nav === view));
   $('#viewtitle').textContent = TITLES[view] ?? view;
   closeDrawer();
+  stagger($('#main'));
   if (ENTER[view]) ENTER[view]();
 }
 function closeDrawer() { $('#drawer').classList.remove('open'); $('#scrim').classList.remove('open'); }
@@ -47,7 +100,11 @@ $('#burger').addEventListener('click', () => { $('#drawer').classList.toggle('op
 $('#scrim').addEventListener('click', closeDrawer);
 $$('.navitem').forEach((n) => n.addEventListener('click', () => { location.hash = '#/' + n.dataset.nav; }));
 window.addEventListener('hashchange', () => nav((location.hash.replace(/^#\//, '') || 'chat')));
-window.addEventListener('DOMContentLoaded', () => nav(location.hash.replace(/^#\//, '') || 'chat'));
+window.addEventListener('DOMContentLoaded', () => {
+  applyLayout();
+  $$('#drawer .navitem').forEach((n, i) => n.style.setProperty('--i', i));
+  nav(location.hash.replace(/^#\//, '') || 'chat');
+});
 
 /* ── context menus ── */
 function popup(x, y, items) {
@@ -445,6 +502,7 @@ async function nodeDetail(id, el) {
     ${edges.map((e) => `<div class="s">${esc(e.kind)}: ${esc(short(e.src, 14))} → ${esc(short(e.dst, 14))}</div>`).join('') || '<div class="empty">none</div>'}
     <h2 class="vt" style="margin-top:var(--sp-3)">recent events (${evs.length})</h2>
     ${evs.map((e) => `<div class="s" style="margin-bottom:var(--sp-2)"><span class="kchip">${e.seq}</span> <b>${esc(e.kind)}</b><br><span style="color:var(--cyan-d)">${esc(JSON.stringify(e.payload ?? {}).slice(0, 220))}</span></div>`).join('') || '<div class="empty">none</div>'}`;
+  presentDetail($('#gdetail'));
 }
 
 /* ══ SKILLS + SOULS ══ */
@@ -484,10 +542,14 @@ async function skillOpen(id, el) {
   } catch (e) { $('#skilledit').innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   $('#skilledit').innerHTML = `
     <h2 class="vt">${esc(id)} <span class="note">edit → registers a new version (supersedes ${esc(short(S.skillSel.supersedes ?? '', 12))})</span></h2>
-    <label>manifest (core fields; version_hash is computed at register)</label>
-    <textarea class="txt" id="sk-manifest" style="height:11em">${esc(JSON.stringify(S.skillSel.manifest, null, 2))}</textarea>
-    <label style="margin-top:var(--sp-3);display:block">body</label>
-    <textarea class="txt" id="sk-body" style="height:16em">${esc(S.skillSel.body)}</textarea>`;
+    <div class="collapse open">
+      <div class="collapse-head"><span class="chev">▸</span><span class="ph" style="margin:0">manifest (version_hash is computed at register)</span></div>
+      <div class="collapse-inner"><textarea class="txt" id="sk-manifest" style="height:11em">${esc(JSON.stringify(S.skillSel.manifest, null, 2))}</textarea></div>
+    </div>
+    <div class="collapse open" style="margin-top:var(--sp-3)">
+      <div class="collapse-head"><span class="chev">▸</span><span class="ph" style="margin:0">body</span></div>
+      <div class="collapse-inner"><textarea class="txt" id="sk-body" style="height:16em">${esc(S.skillSel.body)}</textarea></div>
+    </div>`;
   const acts = document.createElement('div'); acts.style.cssText = 'margin-top:var(--sp-3);display:flex;gap:var(--sp-2)';
   const save = document.createElement('button'); save.className = 'btn primary'; save.textContent = 'save new version';
   save.addEventListener('click', async () => {
@@ -505,6 +567,7 @@ async function skillOpen(id, el) {
   dl.addEventListener('click', () => download(id.replace(/^skill:\/\//, '') + '.md', $('#sk-body').value));
   acts.append(save, hist, cp, dl);
   $('#skilledit').appendChild(acts);
+  presentDetail($('#skilledit'));
 }
 async function skillHistory(id) {
   const { history } = await get('/api/skills/' + encodeURIComponent(id) + '/history');
@@ -553,6 +616,7 @@ async function artifactOpen(hash, el) {
   });
   $('#art-copy').addEventListener('click', () => copyText($('#art-text').value));
   $('#art-dl').addEventListener('click', () => download('drop-' + hash.slice(0, 10) + '.txt', $('#art-text').value));
+  presentDetail($('#artview'));
 }
 
 /* ══ GRAPH CONTEXT — session context tree + run oversight ══ */
@@ -632,10 +696,14 @@ function ctxDetail(id) {
       <div class="s">budget: ${sp.tokens ?? '–'} tokens · ${sp.tool_calls ?? '–'} calls · ${sp.wall_ms ?? '–'} ms</div>
       <h2 class="ph" style="margin-top:var(--sp-3)">acceptance</h2>
       ${task.acceptance.map((a) => `<div class="s">${esc(a.id)}: ${esc(a.runner_ref)} → ${esc(a.expected)}</div>`).join('') || '<div class="empty">none</div>'}
-      <h2 class="ph" style="margin-top:var(--sp-3)">steps (${task.steps.length})</h2>
-      ${task.steps.map((s) => `<div class="s"><span class="kchip">${s.seq}</span> ${esc(s.name)} ${s.ok === null ? '' : s.ok ? '✓' : '✗'}</div>`).join('') || '<div class="empty">none yet</div>'}
-      <h2 class="ph" style="margin-top:var(--sp-3)">receipts (${task.receipts.length})</h2>
-      ${task.receipts.map((r) => `<div class="s"><span class="kchip">${r.seq}</span> ${esc(r.result)} by ${esc(r.by ?? '–')}</div>`).join('') || '<div class="empty">none yet</div>'}
+      <div class="collapse open" style="margin-top:var(--sp-3)">
+        <div class="collapse-head"><span class="chev">▸</span><span class="ph" style="margin:0">steps (${task.steps.length})</span></div>
+        <div class="collapse-inner">${task.steps.map((s) => `<div class="s"><span class="kchip">${s.seq}</span> ${esc(s.name)} ${s.ok === null ? '' : s.ok ? '✓' : '✗'}</div>`).join('') || '<div class="empty">none yet</div>'}</div>
+      </div>
+      <div class="collapse open" style="margin-top:var(--sp-3)">
+        <div class="collapse-head"><span class="chev">▸</span><span class="ph" style="margin:0">receipts (${task.receipts.length})</span></div>
+        <div class="collapse-inner">${task.receipts.map((r) => `<div class="s"><span class="kchip">${r.seq}</span> ${esc(r.result)} by ${esc(r.by ?? '–')}</div>`).join('') || '<div class="empty">none yet</div>'}</div>
+      </div>
       <h2 class="ph" style="margin-top:var(--sp-3)">attached assets</h2>
       ${task.assets.map((a) => `<div class="s" style="cursor:pointer" data-asset="${esc(a.ref.split('@')[0])}">${esc(a.ref.split('@')[0])} · ${esc(short(a.version, 12))} · ${esc(a.author ?? '–')}</div>`).join('') || '<div class="empty">none</div>'}`;
     $$('#ctxdetail [data-asset]').forEach((d) => d.addEventListener('click', () => { location.hash = '#/skills'; }));
@@ -684,12 +752,17 @@ async function taskOpen(id, quiet) {
     <h2 class="vt">${esc(t.id)} <span class="kchip ${t.status === 'done' ? 'Runner' : ''}">${esc(t.status)}</span></h2>
     <div class="s" style="margin-bottom:var(--sp-2)">${esc(t.goal)}</div>
     <div class="s" style="margin-bottom:var(--sp-3)">workspace: ${esc(t.workspace)}</div>
-    <h2 class="ph">steps (${t.steps.length})</h2>
-    ${t.steps.map((s) => `<div class="s" style="margin-bottom:var(--sp-1)"><span class="kchip">${s.seq}</span> ${esc(s.kind)} ${esc(JSON.stringify(s.payload ?? {}).slice(0, 160))}</div>`).join('') || '<div class="empty">none yet</div>'}
-    <h2 class="ph" style="margin-top:var(--sp-3)">acceptance receipts (${t.receipts.length})</h2>
-    ${t.receipts.map((r) => `<div class="s" style="margin-bottom:var(--sp-1)"><span class="kchip">${r.seq}</span> ${esc(JSON.stringify(r.payload ?? {}).slice(0, 220))}</div>`).join('') || `<div class="empty">none yet${running ? ' — loop running' : ''}</div>`}
+    <div class="collapse open" style="margin-top:var(--sp-3)">
+      <div class="collapse-head"><span class="chev">▸</span><span class="ph" style="margin:0">steps (${t.steps.length})</span></div>
+      <div class="collapse-inner">${t.steps.map((s) => `<div class="s" style="margin-bottom:var(--sp-1)"><span class="kchip">${s.seq}</span> ${esc(s.kind)} ${esc(JSON.stringify(s.payload ?? {}).slice(0, 160))}</div>`).join('') || '<div class="empty">none yet</div>'}</div>
+    </div>
+    <div class="collapse open" style="margin-top:var(--sp-3)">
+      <div class="collapse-head"><span class="chev">▸</span><span class="ph" style="margin:0">acceptance receipts (${t.receipts.length})</span></div>
+      <div class="collapse-inner">${t.receipts.map((r) => `<div class="s" style="margin-bottom:var(--sp-1)"><span class="kchip">${r.seq}</span> ${esc(JSON.stringify(r.payload ?? {}).slice(0, 220))}</div>`).join('') || `<div class="empty">none yet${running ? ' — loop running' : ''}</div>`}</div>
+    </div>
     ${running ? '<div class="spin">loop running — refreshing…</div>' : ''}`;
   if (!quiet) $$('#tasklist .art').forEach((x) => x.classList.toggle('active', x.dataset.id === id));
+  presentDetail($('#taskdetail'));
 }
 $('#tk-launch').addEventListener('click', async () => {
   const goal = $('#tk-goal').value.trim();

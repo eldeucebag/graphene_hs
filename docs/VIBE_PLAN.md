@@ -5,7 +5,7 @@ vibe-coding harness with reports in the user-facing context and steering
 injected from there"). Execute in order; each step ends with the gate suite
 green and a targeted live check where the step is observable.
 
-## 1. Wire decomposition (plan → task tree)
+## 1. [DONE] Wire decomposition (plan → task tree)
 
 The `decompose` step variant exists but is answered with "spawn gating not
 wired". Make it real:
@@ -20,7 +20,7 @@ wired". Make it real:
 Exit: a decomposing run produces child tasks visible in the task list and
 reports in the linked chat.
 
-## 2. Auto-review on done (proposal-only learning)
+## 2. [DONE] Auto-review on done (proposal-only learning)
 
 On `done`, the loop spawns a Review node and proposes a `skill.create`
 distilled from the run (procedure that passed, pitfalls seen, commands),
@@ -33,7 +33,7 @@ citing the acceptance receipts as evidence. Curation stays human:
 Exit: a done run leaves a proposal; publishing it from the UI yields a
 versioned skill.
 
-## 3. Rich end-of-run report
+## 3. [DONE] Rich end-of-run report
 
 Milestone one-liners become a readable report on `done` / `blocked`:
 
@@ -43,7 +43,7 @@ Milestone one-liners become a readable report on `done` / `blocked`:
 
 Exit: chat shows a multi-line report, not a ticker line.
 
-## 4. Visual-artifact automation
+## 4. [DONE] Visual-artifact automation
 
 On `done`, scan the workspace for image artifacts (`*.png/jpg/jpeg/gif/svg/
 webp`), store each as a CAS drop, and reference them in the report — "show
@@ -51,7 +51,7 @@ me" becomes automatic for anything visual the worker produced, tier-agnostic.
 
 Exit: a run that leaves a PNG in its workspace reports the drop ref.
 
-## 5. Stall watchdog
+## 5. [DONE] Stall watchdog
 
 Wrap each `generate` call in a stall window (`spec.stall_ms`, default 240s):
 a model call that exceeds it blocks the run with a receipted reason and a
@@ -59,7 +59,7 @@ chat report instead of burning wall budget silently.
 
 Exit: a hung model call ends the run blocked with a report.
 
-## 6. Worker binding knob (owner decision surfaced)
+## 6. [DONE] Worker binding knob (owner decision surfaced)
 
 Config gains `models.worker_binding` (optional binding id). Task loops use
 it when set, falling back to the default binding — the owner can point the

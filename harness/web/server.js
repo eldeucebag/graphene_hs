@@ -22,6 +22,7 @@ import { runTaskLoop } from '../nodes/dispatch.js';
 import { ToolBroker } from '../broker/tools.js';
 import { GrantBroker } from '../broker/grants.js';
 import { HostProcBackend } from '../backends/host_proc.js';
+import { ContainerBackend } from '../backends/container.js';
 import { BudgetLedger } from '../budget.js';
 import { ModelRegistry } from '../models/registry.js';
 import { Router } from '../models/router.js';
@@ -178,11 +179,84 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
     return job;
   }
 
+  // ---- SSE live tail: one ledger poller broadcasts deltas to all streams ----
+  const sseClients = new Set();
+  let sseLastSeq = 0;
+  let sseTimer = null;
+  function sseBroadcast(payload) {
+    const line = `data: ${JSON.stringify(payload)}\n\n`;
+    for (const res of sseClients) {
+      try { res.write(line); } catch { /* client gone */ }
+    }
+  }
+  function sseStart() {
+    if (sseTimer) return;
+    sseLastSeq = readEventsReadOnly(eventsPath).events.length;
+    sseTimer = setInterval(() => {
+      if (!sseClients.size) { clearInterval(sseTimer); sseTimer = null; return; }
+      try {
+        const { events } = readEventsReadOnly(eventsPath);
+        const fresh = events.slice(sseLastSeq);
+        sseLastSeq = events.length;
+        if (fresh.length) {
+          sseBroadcast({ events: fresh.map((e) => ({ seq: e.seq, kind: e.kind, node_id: e.node_id ?? null })), event_count: events.length });
+        } else {
+          sseBroadcast({ events: [], event_count: events.length });
+        }
+      } catch { /* log busy: skip tick */ }
+    }, 1500);
+  }
+
+  // broker backend for a task tier: host-proc spawns directly; container runs
+  // through the engine-selectable backend with the workspace mounted; VM tiers
+  // need a brought-up guest and are refused here with a receipted error.
+  function taskBackendFor(d, spec, ws) {
+    const cls = spec.backend?.class ?? 'host-proc';
+    if (cls === 'host-proc') return new HostProcBackend({ workspaceRoot: ws });
+    if (cls === 'container') {
+      const cbCfg = cfgBackends()?.container ?? {};
+      const cb = new ContainerBackend({
+        engine: cbCfg.engine ?? 'auto',
+        enginePrefer: cbCfg.engine_prefer ?? ['podman', 'docker'],
+        rootless: cbCfg.rootless ?? true,
+        networkTest: cbCfg.network_test ?? 'off',
+        networkBuild: cbCfg.network_build ?? 'allowlist',
+        warmPool: cbCfg.warm_pool_per_image ?? 2,
+        // cgroup v2 hosts reject podman-3.x --cpus/--memory (v1 controllers);
+        // config may re-enable caps explicitly (resource_caps) when safe
+        resourceCaps: cbCfg.resource_caps ?? { memory: null, cpus: null },
+        cas: d.cas,
+      });
+      return {
+        run: ({ cmd, args = [], cwd = '.', timeout_ms = 30_000 }) => {
+          const res = cb.run({
+            image: spec.backend?.image_ref ?? 'python:3.12-slim',
+            workspace: ws,
+            command: [String(cmd), ...(Array.isArray(args) ? args.map(String) : [])],
+            timeoutMs: timeout_ms,
+            cwdInContainer: cwd && cwd !== '.' ? join('/work', cwd) : '/work',
+          });
+          return {
+            code: res.code ?? (res.exit === 'ok' ? 0 : res.exit === 'timeout' ? 124 : 1),
+            stdout: res.summary_inline?.stdout ?? '',
+            stderr: res.summary_inline?.stderr ?? '',
+            wall_ms: res.wall_ms ?? null,
+          };
+        },
+      };
+    }
+    throw new Error(`tier ${cls} needs a brought-up guest — use Ops → vm bring-up first`);
+  }
+  function cfgBackends() {
+    try { return yaml.load(readFileSync(join(HS, 'config.yaml'), 'utf8')).backends ?? {}; }
+    catch { return {}; }
+  }
+
   // Launch one task run as a background job. A run that decomposes spawns its
   // children through this same path (depth-capped by the parent budget's
   // spawn_depth, fanout-capped); children inherit the session channel so all
   // reports land in one chat. The loop never spawns — the wrapper does.
-  function launchTaskJob({ goal, accCmd, maxSteps = 10, session = null, budget = null, depth = 0 }) {
+  function launchTaskJob({ goal, accCmd, maxSteps = 10, session = null, budget = null, depth = 0, tier = 'host-proc', image = null }) {
     const id = 'task_' + uuid().slice(0, 8);
     const ws = join(projectRoot, 'workspaces', id);
     mkdirSync(ws, { recursive: true });
@@ -201,7 +275,12 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
       },
       session, // user-facing context: reports post here; chat replies steer
       required_assets: [], allowed_tools: ['fs.read', 'fs.list', 'fs.write', 'fs.apply_diff', 'run.tests'],
-      backend: { class: 'host-proc', target_os: 'linux', image_ref: null, escalation_reason: null, gpu_required: false, exclusive_host: false },
+      backend: {
+        class: tier === 'container' ? 'container' : 'host-proc',
+        target_os: 'linux',
+        image_ref: tier === 'container' ? String(image || 'python:3.12-slim') : null,
+        escalation_reason: null, gpu_required: false, exclusive_host: false,
+      },
       model_requirements: { capabilities_ref: 'profile://local-small', context_tokens_min: 32000 },
       deliverables: [], escalation_policy: 'blocked_on_failure', view_spec_ref: 'viewspec://default',
     };
@@ -212,7 +291,7 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
         const budgetLedger = new BudgetLedger(d, spec.budget);
         const gb = new GrantBroker();
         gb.grant(id, spec.allowed_tools);
-        const broker = new ToolBroker(d, { workspaceRoot: ws, grants: gb, hostProc: new HostProcBackend({ workspaceRoot: ws }) });
+        const broker = new ToolBroker(d, { workspaceRoot: ws, grants: gb, hostProc: taskBackendFor(d, spec, ws) });
         const loop = new TaskLoop(d, { budget: budgetLedger, grants: gb, id, spec });
         loop.admit();
         push('admitted ' + id + '  workspace=' + ws + '\n');
@@ -230,6 +309,7 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
               const child = launchTaskJob({
                 goal: k.goal, accCmd: k.acceptance_cmd || accCmd, maxSteps,
                 session: spec.session, budget: spec.budget, depth: depth + 1,
+                tier: spec.backend?.class ?? 'host-proc', image: spec.backend?.image_ref ?? null,
               });
               push('child task ' + child.id + ' spawned (depth ' + (depth + 1) + '): ' + k.goal.slice(0, 80) + '\n');
             }
@@ -688,12 +768,16 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
       const accCmd = String(body.acceptance_cmd ?? '').trim();
       if (!goal) return json(res, 400, { error: 'goal is required' });
       if (!accCmd) return json(res, 400, { error: 'acceptance_cmd is required — done is only as real as its verifier (a non-worker runner command)' });
+      const tier = body.tier === 'container' ? 'container' : 'host-proc';
+      if (body.tier && !['host-proc', 'container'].includes(body.tier)) {
+        return json(res, 400, { error: `tier ${body.tier} needs a brought-up guest — use Ops → vm bring-up first` });
+      }
       const { id, job } = launchTaskJob({
         goal, accCmd,
         maxSteps: Math.min(24, Math.max(1, Number(body.max_steps ?? 10))),
         session: body.session ?? null,
         budget: body.budget ?? null,
-        depth: 0,
+        depth: 0, tier, image: body.image ?? null,
       });
       json(res, 200, { job: job.id, task: id, workspace: 'workspaces/' + id, spec_goal: goal });
     },
@@ -839,6 +923,52 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
         const ev = d.emit('steering.injected', { node_id: id, payload: { task_id: id, text, ts: Date.now() } });
         json(res, 200, { injected: true, seq: ev.seq });
       } finally { d.close(); }
+    },
+
+    // multi-model side-by-side: one prompt, two providers, compared live.
+    // A probe, not project history: nothing is ledgered (deviation logged);
+    // ledger a comparison by sending it in chat instead.
+    'POST /api/compare': async (req, res) => {
+      const body = await readBody(req);
+      const content = String(body.content ?? '').trim();
+      if (!content) return json(res, 400, { error: 'content required' });
+      const provs = loadProviders();
+      const byId = (id) => (provs.providers ?? []).find((x) => x.id === id);
+      const mk = (id) => {
+        const p = byId(id);
+        if (!p) return null;
+        return new ModelClient({ base_url: p.base_url, model: p.model, api_key: p.api_key ?? '', timeoutMs: p.timeout_ms ?? 300_000, extraBody: p.extra_body ?? null });
+      };
+      const activeId = provs.active;
+      const aId = body.a || activeId;
+      const bId = body.b || (provs.providers ?? []).find((x) => x.id !== activeId)?.id || null;
+      if (!aId || !bId || aId === bId) return json(res, 400, { error: 'need two distinct providers to compare' });
+      const ca = mk(aId); const cb = mk(bId);
+      if (!ca || !cb) return json(res, 400, { error: 'unknown provider' });
+      const call = async (client, pid) => {
+        const t0 = Date.now();
+        try {
+          const r = await client.chat({ messages: [{ role: 'user', content }], max_tokens: 1024, temperature: 0.7 });
+          return { provider: pid, text: r?.content ?? '', ms: Date.now() - t0 };
+        } catch (e) {
+          return { provider: pid, text: '', error: String(e?.message ?? e).slice(0, 300), ms: Date.now() - t0 };
+        }
+      };
+      const [a, b] = await Promise.all([call(ca, aId), call(cb, bId)]);
+      json(res, 200, { prompt: content, a, b });
+    },
+
+    'GET /api/events/stream': (req, res) => {
+      res.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-store',
+        connection: 'keep-alive',
+        'access-control-allow-origin': '*',
+      });
+      res.write(`data: ${JSON.stringify({ hello: true, event_count: readEventsReadOnly(eventsPath).events.length })}\n\n`);
+      sseClients.add(res);
+      sseStart();
+      req.on('close', () => sseClients.delete(res));
     },
 
     // ---- learning proposals: pending skill/memory proposals + curation ----

@@ -52,7 +52,9 @@ backends:
     network_build: allowlist
     network_test: off
     warm_pool_per_image: 2
-    resource_caps: {memory: 2g, cpus: 2}
+    # cgroup v1-only caps (podman 3.x --cpus/--memory); left unset so runs
+    # work on cgroup v2 hosts too. Re-enable only on v1 hosts.
+    # resource_caps: {memory: 2g, cpus: 2}
   host_proc: {allowed_commands: [lint, test, typecheck, git]}
   vm: {enabled: false, gpu_pool_from: host_inventory_receipt}
   android: {enabled: false, provider: avd-host}
@@ -88,6 +90,10 @@ perf:
 # invalidates the profile and forces re-measurement on any change (§4.8, §12.2).
 # api keys are referenced, never inlined: api_key_env (process env) or
 # api_key_file + api_key_var (read at call time, never logged).
+# Model serving policy (owner, 2026-12-31): PolyStrata (strata-poly) ONLY.
+# llama.cpp (K0B0L llama-server, :11434, OpenAI-compatible) is the OPTIONAL
+# backup for models strata-poly cannot run — add it as a binding below when
+# needed. Ollama is never used on this fleet.
 models:
   default_binding: polystrata-local
   # optional dedicated worker binding for task loops (owner knob): when set,

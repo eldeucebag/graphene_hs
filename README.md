@@ -128,6 +128,15 @@ SOUL.md    the root rulebook every worker inherits
 config.yaml  model endpoints + harness defaults (example values)
 ```
 
+## Model serving policy
+
+PolyStrata (`strata-poly`, :8080) is the only inference stack for this fleet.
+llama.cpp — the K0B0L `llama-server` router on :11434, OpenAI-compatible — is
+the **optional backup** for models `strata-poly` cannot run: add it as a
+binding in `config.yaml` (or a provider in the webapp's Settings) and the
+router, task loops, and chat follow the same rules. **Ollama is never used**;
+the :11434 endpoint is llama-server, not an ollama daemon.
+
 ## Status
 
 40/40 built-in gates green. Verified live: full task loops on a local model

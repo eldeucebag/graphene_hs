@@ -75,6 +75,32 @@ document.addEventListener('click', (e) => {
   if (head) head.parentElement.classList.toggle('open');
 });
 
+/* ── SSE live tail: the server broadcasts ledger deltas; the polling
+   intervals below stay only as a fallback while the stream is down ── */
+let sseOk = false;
+(function sseConnect() {
+  try {
+    const es = new EventSource('/api/events/stream');
+    es.onopen = () => { sseOk = true; };
+    es.onerror = () => { sseOk = false; };
+    es.onmessage = (ev) => {
+      let d; try { d = JSON.parse(ev.data); } catch { return; }
+      if (d.hello) return;
+      if (typeof d.event_count === 'number') $('#h-events').textContent = d.event_count;
+      const kinds = new Set((d.events || []).map((e) => e.kind));
+      if (kinds.has('message.appended') && $('#view-chat').classList.contains('active') && S.session) {
+        get('/api/web/messages?session=' + encodeURIComponent(S.session))
+          .then((j) => { S.messages = j.messages; renderMsgs(); }).catch(() => {});
+      }
+      if (['node.status', 'spec.issued', 'step.executed', 'acceptance.run', 'task.decomposed', 'claim.sent'].some((k) => kinds.has(k)) && $('#view-tasks').classList.contains('active')) {
+        refreshTasks();
+        if (S.task) taskOpen(S.task, true);
+      }
+      if ((kinds.has('proposal.created') || kinds.has('asset.registered')) && $('#view-skills').classList.contains('active')) skillsEnter();
+    };
+  } catch { /* SSE unavailable: polling fallback keeps the UI live */ }
+})();
+
 /* ── ghost splotches (debug view) ── */
 function syncGhost(sharp) {
   const ghost = sharp.parentElement.querySelector('.ghost');
@@ -82,8 +108,8 @@ function syncGhost(sharp) {
 }
 
 /* ── router + drawer ── */
-const TITLES = { chat: 'chat', projects: 'projects', 'graph-debug': 'graph · debug', 'graph-nodes': 'graph · nodes', 'graph-context': 'graph · context tree', skills: 'skills · souls', artifacts: 'artifacts', settings: 'settings · api providers', ops: 'operations', tasks: 'tasks · agent mode' };
-const ENTER = { 'graph-debug': () => debugEnter(), 'graph-nodes': () => nodesEnter(), 'graph-context': () => contextEnter(), skills: () => skillsEnter(), artifacts: () => artifactsEnter(), settings: () => providersEnter(), projects: () => projectsEnter(), chat: () => chatEnter(), ops: () => opsEnter(), tasks: () => tasksEnter() };
+const TITLES = { chat: 'chat', projects: 'projects', 'graph-debug': 'graph · debug', 'graph-nodes': 'graph · nodes', 'graph-context': 'graph · context tree', skills: 'skills · souls', artifacts: 'artifacts', settings: 'settings · api providers', ops: 'operations', tasks: 'tasks · agent mode', compare: 'compare · side-by-side' };
+const ENTER = { 'graph-debug': () => debugEnter(), 'graph-nodes': () => nodesEnter(), 'graph-context': () => contextEnter(), skills: () => skillsEnter(), artifacts: () => artifactsEnter(), settings: () => providersEnter(), projects: () => projectsEnter(), chat: () => chatEnter(), ops: () => opsEnter(), tasks: () => tasksEnter(), compare: () => compareEnter() };
 function nav(hash) {
   const parts = (hash || '#/chat').replace(/^#\//, '').split('/');
   const view = parts[0] || 'chat';
@@ -242,6 +268,7 @@ async function chatSend(isRetry) {
 $('#chatsend').addEventListener('click', () => chatSend());
 $('#chatin').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) chatSend(); });
 function startPoll() { stopPoll(); S.poll = setInterval(async () => {
+  if (sseOk) return; // live tail covers this while the stream is up
   if (!S.session || !$('#view-chat').classList.contains('active')) return;
   try {
     const msgs = (await get('/api/web/messages?session=' + encodeURIComponent(S.session))).messages;
@@ -807,6 +834,7 @@ async function tasksEnter() {
   await refreshTasks();
   if (S.task) await taskOpen(S.task);
   if (!tasksTimer) tasksTimer = setInterval(() => {
+    if (sseOk) return; // live tail covers this while the stream is up
     if (!$('#view-tasks').classList.contains('active')) return;
     refreshTasks();
     if (S.task) taskOpen(S.task, true);
@@ -876,23 +904,62 @@ async function taskOpen(id, quiet) {
   if (!quiet) $$('#tasklist .art').forEach((x) => x.classList.toggle('active', x.dataset.id === id));
   presentDetail($('#taskdetail'));
 }
+$('#tk-tier').addEventListener('change', () => {
+  const on = $('#tk-tier').value === 'container';
+  $('#tk-image').hidden = !on;
+  $('#tk-image-label').hidden = !on;
+});
 $('#tk-launch').addEventListener('click', async () => {
   const goal = $('#tk-goal').value.trim();
   const acc = $('#tk-acc').value.trim();
   if (!goal || !acc) { alert('goal and acceptance command are both required'); return; }
   try {
-    const r = await send('POST', '/api/tasks', { goal, acceptance_cmd: acc, max_steps: Number($('#tk-steps').value || 8), session: $('#tk-session').value || undefined });
+    const r = await send('POST', '/api/tasks', {
+      goal, acceptance_cmd: acc,
+      max_steps: Number($('#tk-steps').value || 8),
+      session: $('#tk-session').value || undefined,
+      tier: $('#tk-tier').value || 'host-proc',
+      image: $('#tk-image').value.trim() || undefined,
+    });
     S.task = r.task;
     $('#tk-goal').value = ''; $('#tk-acc').value = '';
     await refreshTasks(); await taskOpen(r.task);
   } catch (e) { alert('launch failed: ' + e.message); }
 });
 
+/* ══ COMPARE — multi-model side-by-side probe ══ */
+async function compareEnter() {
+  try {
+    const { providers, active } = await get('/api/providers');
+    const opts = providers.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.model)}</option>`).join('');
+    $('#cmp-a').innerHTML = opts;
+    $('#cmp-b').innerHTML = opts;
+    const other = providers.find((p) => p.id !== active);
+    if (other) $('#cmp-b').value = other.id;
+  } catch { /* offline */ }
+}
+$('#cmp-run').addEventListener('click', async () => {
+  const content = $('#cmp-in').value.trim();
+  if (!content) return;
+  const btn = $('#cmp-run'); btn.disabled = true; btn.textContent = 'running…';
+  try {
+    const r = await send('POST', '/api/compare', { content, a: $('#cmp-a').value, b: $('#cmp-b').value });
+    for (const [key, el] of [['a', $('#cmp-out-a')], ['b', $('#cmp-out-b')]]) {
+      const side = r[key];
+      el.innerHTML = `<h2 class="ph">${esc(side.provider)}</h2>` +
+        (side.error ? `<div class="err">${esc(side.error)}</div>` : '') +
+        `<div class="md"></div><div class="s" style="margin-top:var(--sp-2)">${side.ms} ms</div>`;
+      el.querySelector('.md').appendChild(renderContent(side.text || '', 'assistant'));
+    }
+  } catch (e) { alert('compare failed: ' + e.message); }
+  btn.disabled = false; btn.textContent = 'run side-by-side';
+});
+
 /* ══ OPS — the CLI, through the web ══ */
 let jobsTimer = null;
 function opsEnter() {
   refreshJobs();
-  if (!jobsTimer) jobsTimer = setInterval(() => { if ($('#view-ops').classList.contains('active')) refreshJobs(); }, 3000);
+  if (!jobsTimer) jobsTimer = setInterval(() => { if (!sseOk && $('#view-ops').classList.contains('active')) refreshJobs(); }, 3000);
 }
 async function refreshJobs() {
   try {

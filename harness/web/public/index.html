@@ -32,6 +32,7 @@
   <h3>explorers</h3>
   <div class="navitem" data-nav="skills"><svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></svg>Skills</div>
   <div class="navitem" data-nav="artifacts"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/></svg>Artifacts</div>
+  <div class="navitem" data-nav="compare"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="10" height="14" rx="2"/><rect x="11" y="9" width="10" height="10" rx="2"/></svg>Compare</div>
   <h3>system</h3>
   <div class="navitem" data-nav="ops"><svg viewBox="0 0 24 24"><path d="M5 12h4l2-6 3 12 2-6h4"/></svg>Ops</div>
   <div class="navitem" data-nav="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>Settings</div>
@@ -194,6 +195,15 @@
           <input class="txt" id="tk-acc" placeholder="test -f hello.txt &amp;&amp; grep -q online hello.txt">
           <label>max steps</label>
           <input class="txt" id="tk-steps" type="number" value="8" min="1" max="24">
+          <label>execution tier</label>
+          <select class="txt" id="tk-tier">
+            <option value="host-proc">host-proc — direct on this machine</option>
+            <option value="container">container — podman/docker, workspace mounted</option>
+            <option value="vm-cpu" disabled>vm-cpu — needs Ops bring-up first</option>
+            <option value="vm-gpu" disabled>vm-gpu — needs Ops bring-up first</option>
+          </select>
+          <label id="tk-image-label" hidden>container image (pulled locally first)</label>
+          <input class="txt" id="tk-image" hidden placeholder="python:3.12-slim">
           <label>report + steering channel (session)</label>
           <select class="txt" id="tk-session"><option value="">— none (ledger only) —</option></select>
           <button class="btn primary" id="tk-launch">▶ launch task</button>
@@ -204,6 +214,26 @@
         <div id="tasklist" style="max-height:26em;overflow-y:auto"></div>
       </div>
       <div id="taskdetail" class="panel detail"><div class="empty">pick a task to watch it…</div></div>
+    </div>
+  </section>
+
+  <!-- ============ COMPARE (multi-model side-by-side) ============ -->
+  <section class="view" id="view-compare">
+    <h2 class="vt">compare <span class="note">one prompt, two models, side by side — a probe, not ledgered</span></h2>
+    <div class="bento">
+      <div class="panel span-all">
+        <div class="formgrid">
+          <label>model A</label>
+          <select class="txt" id="cmp-a"></select>
+          <label>model B</label>
+          <select class="txt" id="cmp-b"></select>
+          <label>prompt</label>
+          <textarea class="txt" id="cmp-in" style="min-height:4em" placeholder="same prompt to both models…"></textarea>
+          <button class="btn primary" id="cmp-run">run side-by-side</button>
+        </div>
+      </div>
+      <div class="panel" id="cmp-out-a"><div class="empty">—</div></div>
+      <div class="panel" id="cmp-out-b"><div class="empty">—</div></div>
     </div>
   </section>
 

@@ -84,6 +84,7 @@ panels, neon). Hash-based routing (`#/chat/<session>`, `#/projects`,
 1. **P1 (this commit)** — chat + projects + sessions + graph debug/nodes +
    providers + CAS/skills explorers, markdown/code/terminal rendering with
    per-artifact actions.
-2. **P2 (later)** — SSE live tail, agent task runs from chat (spawn a
-   task loop into a chosen tier), progressive context view per session,
-   multi-model side-by-side.
+2. **P2 — DONE (2026-12-31)** — SSE live tail (`/api/events/stream`),
+   agent task runs with a chosen tier (host-proc / container; VM tiers
+   gated behind Ops bring-up) with reports + steering on a linked session,
+   progressive per-turn context view, multi-model side-by-side compare.

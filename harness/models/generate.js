@@ -78,8 +78,11 @@ export function viewToMessages(view) {
 export async function generateStep({
   router, registry, profiles, requirements = {}, nodeId, view,
   daemon = null, budget = null, maxTokens = 256, repairRetries = 2, extra = null,
+  forceBinding = null,
 }) {
   const decision = router.route({ requirements, taskId: nodeId });
+  // owner knob: a forced worker binding overrides the router's choice
+  if (forceBinding && registry.get(forceBinding)) decision.chosen = forceBinding;
   if (daemon) daemon.emit('route.decided', { node_id: nodeId, payload: decision });
   if (!decision.chosen) {
     return { step_output: null, blocked: 'no_qualifying_binding', decision };

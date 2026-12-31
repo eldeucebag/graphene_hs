@@ -90,6 +90,9 @@ perf:
 # api_key_file + api_key_var (read at call time, never logged).
 models:
   default_binding: polystrata-local
+  # optional dedicated worker binding for task loops (owner knob): when set,
+  # task steps route here instead of the router's cheapest qualifying choice
+  worker_binding: polystrata-local
   tier_order: [deterministic, local_small, local_large, external_api]
   bindings:
     # Live tier (owner decision 2026-12-29): strata-poly on :8080, measured

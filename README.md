@@ -1,125 +1,140 @@
 # Graphene Harness
 
-**A governed substrate for model-driven work.** Graphene Harness gives AI
-workers a place to do real tasks where *everything is receipted*: durable
-state lives in an append-only event graph, context is a compiled query rather
-than a chat window, authority comes from typed edges and policy, and "done"
-means a non-worker verifier passed — never the worker's own report.
+**A workbench where AI models do real jobs — and nobody grades their own homework.**
 
-It ships with a **canonical webapp** (chat, projects, graph views, skills &
-souls explorer, artifacts, operations, and agent-mode task launching) and a
-**verified execution ladder**: host processes, containers, and KVM virtual
-machines — including GPU passthrough under an owner-set policy.
+Point an AI worker at a task ("fix this bug", "write these tests"). The
+harness gives it a private workspace, a rulebook, and a small set of
+permissions, watches what it does, and only calls the job done when an
+independent checker re-runs the tests and passes. Every action leaves a
+permanent, replayable record you can audit later.
 
-```
-you ──► webapp / CLI ──► task spec ──► model worker ──► brokered tools ──► workspace
-                              │                                      │
-                              ▼                                      ▼
-                     compiled context view                receipts in the event graph
-                     (soul-led, budgeted)                 (steps, drops, acceptance)
-```
+## The problem this solves
 
-## Why it exists
+AI coding agents are fast at saying "done". Often they aren't. They edit
+files they never read, skip the tests, and report success on faith. And when
+something goes wrong, there's usually no trustworthy record of what actually
+happened — the chat log is the only trace, and chat logs get summarized,
+truncated, and lost.
 
-Most agent tooling treats the conversation as the state and the model's
-self-report as the result. Graphene Harness inverts both:
+Graphene Harness changes the defaults:
 
-- **The ledger is the only truth.** Every fact enters through
-  `project/graph/events.jsonl` — append-only, checksummed, replayable. The
-  SQLite mirror and content-addressed store (CAS) are projections of it.
-- **Context is a query result.** Each step of a task gets a compiled view:
-  the tier's soul directive first, then goal, constraints, acceptance, tool
-  hints, and a bounded recent-step window.
-- **Authority is structural.** What a node may touch comes from grants and
-  edge type + policy, not from confidence. Refusals are first-class outcomes.
-- **Done is verified by someone else.** Acceptance runs on a separate runner
-  node; self-report never completes a task.
+- **Proof, not promises.** A task is "done" only when a separate test runner
+  — a process the worker cannot touch — re-runs the acceptance criteria and
+  passes. The worker's own report never counts.
+- **A complete paper trail.** Every action (file read, edit, command,
+  decision) is appended to an immutable log, like git history but for
+  everything the worker does. You can replay any session step by step.
+- **Small permissions, small budgets.** The worker gets only the tools you
+  grant it (read a file, apply a patch, run tests), only inside its own
+  workspace folder, only within a budget of tokens, calls and time. When the
+  budget runs out it stops and reports — it doesn't improvise.
+- **You can watch it work.** A built-in web app shows live chat, task
+  graphs, what the worker did step by step, and the receipts.
 
-## What you get
+## What a session looks like
 
-| Layer | What it is |
-|---|---|
-| **Durability** | Append-only event log, CAS (`project/blobs/…`), SQLite mirror with FTS, snapshot/replay with byte-identical folds, torn-tail repair |
-| **Context compiler** | Soul-led views per tier, asset inclusion (skills/souls), compaction, view hashing |
-| **Execution ladder** | `host-proc` → `container` (podman/docker, selectable) → `vm-cpu` → `vm-gpu` (VFIO passthrough, owner VRAM policy) |
-| **Governance** | Grants-gated tool broker, budgets (tokens / tool calls / wall-clock), no-progress critiques, blocks as first-class outcomes |
-| **Assets** | Versioned skills & souls in the ledger (register → supersedes → rollback), curated memory entries |
-| **VM substrate** | Pinned golden images, per-task overlays, virtio-serial guest agent, discovery receipts, T-gated bring-up |
-| **Webapp** | The canonical UI — everything the CLI can do, plus chat, projects, graph lenses, explorers, ops, agent mode |
+1. You open the web app and start a chat or launch a task — say, "fix the
+   off-by-one in `total()` so `test_sum.py` passes" — and you provide the
+   acceptance command the independent checker will run.
+2. The harness compiles a **briefing** for the model: its rulebook, the
+   goal, constraints, the tools it may use, and a short window of what it
+   did most recently.
+3. The model works inside a workspace folder: reads files, applies patches,
+   runs tests. Every action is recorded and budgeted.
+4. When the model claims done, an **independent runner** re-runs the
+   acceptance command. Pass → the task closes with a receipt. Fail → the
+   failure goes back to the model as feedback and it tries again.
+5. You can replay all of it later — in the web app's graph views, or by
+   replaying the log.
 
-## Quickstart
+## Where the work runs
 
-Requirements: Node ≥ 20. Optional: `qemu-system-*` + KVM (VM tiers),
-`podman`/`docker` (container tier), a local OpenAI-compatible endpoint
-(model tier).
+From lightest to heaviest:
+
+- **Your machine directly** — fastest, for trusted tasks.
+- **A container** (Podman or Docker) — the workspace disappears when the
+  task ends.
+- **A virtual machine** (QEMU/KVM) — a fresh copy of a pinned golden image
+  per task; the model's writes go into a throwaway overlay.
+- **A VM with a GPU passed through** — for work that needs a real graphics
+  card, gated by a policy you set (e.g. only cards with more than 12 GiB of
+  video memory).
+
+## The web app
+
+Everything the command line can do, plus:
+
+- **Chat** — talk to the model; sessions are saved as nodes in the task
+  graph.
+- **Tasks** — launch and watch agent runs live: steps, tool calls,
+  receipts, budget spend.
+- **Graph views** — a debug view (raw log + SQL console), a whole-graph
+  view, and a per-session tree showing tasks, checkers, and the
+  instruction documents attached to each run.
+- **Skills & souls** — browse and edit the instruction documents workers
+  receive; edits create new versions and old versions can be restored.
+- **Artifacts** — a browser for stored content (outputs, patches, files).
+- **Ops** — run test suites, rebuild indexes, probe models, build VM
+  images — from the browser, as background jobs.
+- **Settings** — manage API providers (keys stay in protected files, never
+  in the log).
+
+## Getting started
+
+You need Node.js 20 or newer. Optionally: QEMU/KVM for virtual machines,
+Podman or Docker for containers, and any OpenAI-compatible API endpoint for
+the model.
 
 ```sh
-# 1. initialize a project (ledger, mirror, CAS, workspaces)
+# 1. create a project (the log, its indexes, and workspace folders)
 node harness/cli/graphene.js init --project project
 
-# 2. point the model stack at your endpoint (edit config.yaml: models.bindings)
-#    or add providers at runtime in the webapp's Settings view
+# 2. point the harness at your model endpoint
+#    (edit config.yaml, or add providers in the web app's Settings view)
 
-# 3. serve the canonical webapp (default :8067)
+# 3. start the web app (default port 8067)
 node harness/cli/graphene.js serve --project project --port 8067
 
-# 4. prove the substrate: the registered gate suite
+# 4. check the harness itself: its built-in test suite
 node harness/cli/graphene.js test          # 40/40 expected
 ```
 
-Open `http://localhost:8067`. The landing view is **chat**; the hamburger
-drawer holds every other lens.
+Open `http://localhost:8067`. The landing view is **chat**; the menu button
+(top left) holds everything else.
 
-## The webapp (canonical UI)
+## The vocabulary, in plain words
 
-- **Chat** — one conversation per session; sessions are root nodes on the
-  graph. Markdown, fenced code with highlighting, terminal blocks with their
-  own highlighting, per-artifact copy/download, per-message retry.
-- **Projects & sessions** — inventory with per-project menus; the drawer's
-  *workspaces* tree groups sessions by project.
-- **Tasks (agent mode)** — launch real task loops from the browser: goal +
-  acceptance command → `TaskLoop` → brokered worker → non-worker acceptance.
-  Live step/receipt polling while the loop runs.
-- **Graph** — three lenses: *Debug* (the raw inspector + read-only SQL
-  console), *Nodes* (the harness graph), *Context* (session-scoped tree:
-  tasks → runners → attached skills & souls, with run oversight: soul
-  directive, budget spend, steps, receipts).
-- **Skills & souls** — explorer/editor over the asset store; edits register
-  new versions (supersedes chain), history + rollback included; the root and
-  per-tier soul directives are viewable here.
-- **Artifacts** — CAS explorer; edits save as new drops (CAS is immutable).
-- **Ops** — the CLI through the web: gate suite, snapshots, replay, model
-  probes, VM discover/golden/bring-up — as background jobs with streamed logs.
-- **Settings** — API providers (add/remove/activate); keys live in 0600
-  files outside the ledger, never in events.
+The repo uses a few unusual names. Here's the translation:
 
-## Repository layout
+| Term | What it means |
+|---|---|
+| **soul** | the rulebook document a worker starts with (one per execution environment) |
+| **skill** | a how-to document attached to a task (e.g. "how to use the diff tool") |
+| **drop** | a stored piece of content (a message, a patch, an output), saved once and referenced by its hash |
+| **receipt** | a recorded proof of an action: what ran, when, and what came of it |
+| **ledger / log** | the append-only record of everything that happened |
+| **workspace** | the one folder a worker is allowed to write in |
+| **acceptance** | the command an independent checker runs to decide if the work passes |
+
+## Repository map
 
 ```
-harness/          the substrate: graph, context, broker, budgets, tiers, vm,
-                  models, assets, souls, web (server + public SPA)
-tests/            the registered gate suite (T0.x … T7.x), run by `graphene test`
-scripts/          operational helpers: skill seeding, live traces, bakes
-docs/             ENGINEERING_LOG.md (milestone log + deviations), WEBAPP.md
-SOUL.md           the root constitution — inherited by every tier
-config.yaml       model bindings + harness defaults (example values)
+harness/   the harness itself: the log, briefing compiler, tool gateway,
+           budgets, execution environments, models, web app
+tests/     the built-in test suite (40 gates), run by `graphene test`
+scripts/   helpers: seeding skills, live traces, VM image bakes
+docs/      ENGINEERING_LOG.md (milestone log + design deviations), WEBAPP.md
+SOUL.md    the root rulebook every worker inherits
+config.yaml  model endpoints + harness defaults (example values)
 ```
-
-## Governance in one paragraph
-
-Every node inherits the root constitution (`SOUL.md`) plus its tier's
-directive. Five laws bind it: the ledger is the only truth; a node cannot
-accept its own work; budgets are hard and exhaustion means a receipted block;
-failures are recorded, never hidden; and anything hashed, replayed, or
-compared is deterministic. Escalation is an outcome, not an embarrassment.
 
 ## Status
 
-40/40 registered gates green. Live-verified lanes include the full task loop
-on a local model (acceptance passed via a separate runner node), VM bring-up
-on musl and glibc guests with the guest agent round-tripping over
-virtio-serial, and GPU passthrough on a 1070 under the owner's policy. The
-milestone-by-milestone engineering log and every documented deviation live in
+40/40 built-in gates green. Verified live: full task loops on a local model
+(acceptance passed via a separate runner), virtual-machine bring-up on two
+guest types with the guest agent round-tripping, and GPU passthrough under
+the owner's policy. The milestone-by-milestone engineering log and every
+documented design deviation live in
 [`docs/ENGINEERING_LOG.md`](docs/ENGINEERING_LOG.md).
 
 ## License

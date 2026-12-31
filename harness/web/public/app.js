@@ -778,6 +778,14 @@ function renderTurnsInto(host, views) {
 /* ══ TASKS — agent mode: loops launched, watched, receipted ══ */
 let tasksTimer = null;
 async function tasksEnter() {
+  try {
+    const { roots } = await get('/api/context-tree');
+    const sel = $('#tk-session');
+    if (sel && sel.options.length <= 1) {
+      sel.innerHTML = '<option value="">— none (ledger only) —</option>' +
+        roots.map((r) => `<option value="${esc(r.id)}">${esc(r.title)} · ${esc(r.id)}</option>`).join('');
+    }
+  } catch { /* offline */ }
   await refreshTasks();
   if (S.task) await taskOpen(S.task);
   if (!tasksTimer) tasksTimer = setInterval(() => {
@@ -817,8 +825,26 @@ async function taskOpen(id, quiet) {
       <div class="collapse-head"><span class="chev">▸</span><span class="ph" style="margin:0">context per turn (${(t.views || []).length})</span></div>
       <div class="collapse-inner" id="tk-views"></div>
     </div>
+    <div class="collapse open" style="margin-top:var(--sp-3)">
+      <div class="collapse-head"><span class="chev">▸</span><span class="ph" style="margin:0">steering (${(t.steering || []).length})</span></div>
+      <div class="collapse-inner">
+        ${(t.steering || []).map((sv) => `<div class="s" style="margin-bottom:var(--sp-1)"><span class="kchip">${sv.seq}</span> ${esc(sv.text)}</div>`).join('') || '<div class="empty">none yet — steer below, or reply in the linked chat</div>'}
+        <div style="display:flex;gap:var(--sp-2);margin-top:var(--sp-2)">
+          <input class="txt" id="tk-steer-in" placeholder="steer this run…">
+          <button class="btn" id="tk-steer-btn">steer</button>
+        </div>
+        ${t.session ? `<div class="s" style="margin-top:var(--sp-2)">reports post to the linked session — <a href="#/chat/${esc(t.session)}">open chat</a></div>` : ''}
+      </div>
+    </div>
     ${running ? '<div class="spin">loop running — refreshing…</div>' : ''}`;
   renderTurnsInto($('#tk-views'), t.views);
+  const steerBtn = $('#tk-steer-btn');
+  if (steerBtn) steerBtn.addEventListener('click', async () => {
+    const inp = $('#tk-steer-in'); const text = inp.value.trim(); if (!text) return;
+    inp.value = '';
+    try { await send('POST', '/api/tasks/' + encodeURIComponent(t.id) + '/steer', { text }); taskOpen(t.id, true); }
+    catch (e) { alert('steer failed: ' + e.message); }
+  });
   if (t.status === 'done') {
     const b = document.createElement('button'); b.className = 'btn'; b.textContent = '✎ author skill from this run';
     b.addEventListener('click', async () => {
@@ -837,7 +863,7 @@ $('#tk-launch').addEventListener('click', async () => {
   const acc = $('#tk-acc').value.trim();
   if (!goal || !acc) { alert('goal and acceptance command are both required'); return; }
   try {
-    const r = await send('POST', '/api/tasks', { goal, acceptance_cmd: acc, max_steps: Number($('#tk-steps').value || 8) });
+    const r = await send('POST', '/api/tasks', { goal, acceptance_cmd: acc, max_steps: Number($('#tk-steps').value || 8), session: $('#tk-session').value || undefined });
     S.task = r.task;
     $('#tk-goal').value = ''; $('#tk-acc').value = '';
     await refreshTasks(); await taskOpen(r.task);

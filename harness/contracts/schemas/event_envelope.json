@@ -81,7 +81,8 @@
         "sandbox.pool_decided",
         "memory.promoted",
         "inbox.consumed",
-        "project.deleted"
+        "project.deleted",
+        "steering.injected"
       ]
     },
     "payload": {

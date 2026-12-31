@@ -10,9 +10,11 @@
 // committed keys (§11.4); acceptance failure feeds the failed receipt back as
 // the next step's input, bounded (§10.1).
 import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
 import { sha256, stableStringify, uuid } from '../util.js';
 import { TaskLoop } from './loop.js';
 import { soulSection } from '../souls/souls.js';
+import { readEventsReadOnly } from '../graph/events.js';
 
 export class DispatchError extends Error {}
 
@@ -35,8 +37,10 @@ export function readDrop(daemon, ref) {
 }
 
 // Deterministic bounded view: goal + constraints + acceptance + tool hints +
-// a windowed step log (tool results truncated, failed receipts as critique).
-export function buildView(spec, steps, { window = 6, excerptCap = 400 } = {}) {
+// owner steering + a windowed step log (tool results truncated, failed
+// receipts as critique). Steering is the owner's voice mid-run: injected
+// from the user-facing context (chat) or the task panel, consumed per step.
+export function buildView(spec, steps, { window = 6, excerptCap = 400, steering = [] } = {}) {
   const acc = (spec.acceptance ?? [])
     .map((a) => `- ${a.id} [${a.kind}] run: ${a.runner_ref} — expect: ${a.expected}`)
     .join('\n');
@@ -63,6 +67,7 @@ export function buildView(spec, steps, { window = 6, excerptCap = 400 } = {}) {
       'Acceptance (re-run by a non-worker; you cannot self-report done):',
       acc,
       `Tools:\n${TOOL_HINTS}`,
+      steering?.length ? `Steering from owner (newest last — act on it now):\n${steering.map((s) => `- [seq ${s.seq}] ${String(s.text).replace(/\n+/g, ' ')}`).join('\n')}` : '',
       'Recent steps (bounded window):',
       recent || '(none yet)',
     ].filter(Boolean).join('\n'),
@@ -117,6 +122,35 @@ function writeTranscript(daemon, nodeId, steps, receipts) {
   return `drop://sha256:${d.hash}`;
 }
 
+// Owner steering: steering.injected events for this task newer than the last
+// consumed seq. Read from the ledger (the only source of truth) so steering
+// injected from chat or the task panel reaches the next compiled view.
+function readSteering(daemon, taskId, afterSeq) {
+  try {
+    const { events } = readEventsReadOnly(join(daemon.graphDir, 'events.jsonl'));
+    return events
+      .filter((e) => e.kind === 'steering.injected' && e.payload?.task_id === taskId && e.seq > afterSeq)
+      .map((e) => ({ seq: e.seq, text: String(e.payload?.text ?? '') }));
+  } catch {
+    return [];
+  }
+}
+
+// User-facing report: milestone summaries posted as assistant messages on the
+// task's linked session, so the owner watches the run in chat and replies to
+// steer. No link -> no reports (tasks stay ledger-only).
+function reportToSession(daemon, spec, text) {
+  if (!spec?.session) return;
+  const d = daemon.cas.put(Buffer.from(text, 'utf8'));
+  daemon.emit('message.appended', {
+    node_id: spec.session,
+    payload: {
+      id: 'msg_' + uuid().slice(0, 12), node: spec.session, role: 'assistant',
+      body_ref: `drop://sha256:${d.hash}`, tokens: Math.ceil(text.length / 4), ts: Date.now(),
+    },
+  });
+}
+
 export async function runTaskLoop({
   daemon, loop, generate, broker, spec,
   maxSteps = 12, viewWindow = 6, budget = null, runnerNode = null,
@@ -132,14 +166,19 @@ export async function runTaskLoop({
   let critiques = 0;
 
   if (loop.status === 'admitted') loop.setState('running');
+  reportToSession(daemon, spec, `▶ run started: ${spec.goal}`);
+  let lastSteer = 0;
 
   for (let step = 1; step <= maxSteps; step++) {
     if (budget?.exhausted?.(loop.id)) {
       loop.setState('blocked');
+      reportToSession(daemon, spec, '⛔ blocked: budget exhausted');
       return { done: false, reason: 'budget_exhausted', steps, receipts: [], runner: runner.id };
     }
 
-    const view = buildView(spec, steps, { window: viewWindow });
+    const steer = readSteering(daemon, loop.id, lastSteer);
+    if (steer.length) lastSteer = steer[steer.length - 1].seq;
+    const view = buildView(spec, steps, { window: viewWindow, steering: steer });
     // persist the exact context sent to the model so runs can be audited
     // turn-by-turn (webapp renders think/body with chat highlighting)
     const vdrop = daemon.cas.put(Buffer.from(view.goal, 'utf8'));
@@ -152,12 +191,14 @@ export async function runTaskLoop({
 
     if (r.blocked) {
       loop.setState('blocked');
+      reportToSession(daemon, spec, `⛔ blocked: ${r.blocked}`);
       return { done: false, reason: r.blocked, decision: r.decision ?? null, steps, receipts: [], runner: runner.id };
     }
     if (r.schema_error) {
       steps.push({ kind: 'schema_error', error: r.schema_error });
       if (steps.filter((s) => s.kind === 'schema_error').length >= 3) {
         loop.setState('blocked');
+        reportToSession(daemon, spec, '⛔ blocked: repeated schema errors in step output');
         return { done: false, reason: 'schema_error_budget', steps, receipts: [], runner: runner.id };
       }
       continue;
@@ -173,6 +214,7 @@ export async function runTaskLoop({
         const transcriptRef = writeTranscript(daemon, loop.id, steps, []);
         daemon.emit('claim.sent', { node_id: loop.id, payload: { kind, payload: claim.payload ?? {}, step, transcript_ref: transcriptRef } });
         loop.setState('blocked');
+        reportToSession(daemon, spec, `⛔ worker blocked itself: ${String(claim.payload?.reason ?? claim.payload?.note ?? '').slice(0, 200) || 'no reason given'}`);
         return { done: false, reason: 'worker_blocked', claim, steps, receipts: [], transcriptRef, runner: runner.id };
       }
       if (kind === 'update') {
@@ -183,9 +225,11 @@ export async function runTaskLoop({
       // never by the worker itself (§10.1).
       const receipts = loop.runAcceptance({ acceptance: spec.acceptance, runner: accRunner, executedBy: runner.id });
       const allPass = receipts.every((x) => x.result === 'pass');
+      reportToSession(daemon, spec, `🔎 acceptance re-run by ${runner.id}: ${receipts.map((x) => `${x.acceptance_id}=${x.result}`).join(', ')}`);
       loop.setState('verifying');
       if (allPass) {
         loop.setState('done');
+        reportToSession(daemon, spec, `✅ done: every acceptance criterion passed under independent re-run.`);
         const transcriptRef = writeTranscript(daemon, loop.id, steps, receipts);
         daemon.emit('claim.sent', {
           node_id: loop.id,
@@ -199,6 +243,7 @@ export async function runTaskLoop({
       // critique-retry, bounded (§10.1): failed receipts feed back as input.
       if (critiques >= 2 || step >= maxSteps) {
         loop.setState('blocked');
+        reportToSession(daemon, spec, `⛔ blocked: acceptance still failing after bounded critique-retries`);
         return { done: false, reason: 'acceptance_failed', receipts, steps, runner: runner.id };
       }
       critiques++;
@@ -231,6 +276,7 @@ export async function runTaskLoop({
         if (critiques >= 2) {
           loop.setState('running');
           loop.setState('blocked');
+          reportToSession(daemon, spec, '⛔ blocked: no progress — identical tool calls repeated');
           return { done: false, reason: 'no_progress', steps, receipts: [], runner: runner.id };
         }
         critiques++;
@@ -247,5 +293,6 @@ export async function runTaskLoop({
   }
 
   loop.setState('blocked');
+  reportToSession(daemon, spec, `⛔ blocked: step budget exhausted (${maxSteps} steps)`);
   return { done: false, reason: 'step_budget_exhausted', steps, receipts: [], runner: runner.id };
 }

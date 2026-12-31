@@ -432,6 +432,19 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
           node_id: session,
           payload: { id: 'msg_' + uuid().slice(0, 12), node: session, role: 'user', body_ref: uDrop.ref, tokens: Math.ceil(content.length / 4), ts: Date.now() },
         });
+        // steering from the user-facing context: when a run is linked to this
+        // session and still live, the owner's next message steers it
+        try {
+          const all = readEventsReadOnly(eventsPath).events;
+          const live = all.filter((e) => e.kind === 'spec.issued' && e.payload?.spec?.session === session).pop();
+          if (live) {
+            const tid = live.node_id;
+            const st = all.filter((e) => e.node_id === tid && e.kind === 'node.status').pop();
+            if (st && ['running', 'admitted', 'waiting_tool', 'verifying'].includes(st.payload?.status)) {
+              d.emit('steering.injected', { node_id: tid, payload: { task_id: tid, text: content, ts: Date.now() } });
+            }
+          }
+        } catch { /* steering is best-effort; the chat turn still posts */ }
         try {
           const r = await client.chat({ messages: history, max_tokens: 2048, temperature: 0.7 });
           reply = r?.content ?? r?.json?.choices?.[0]?.message?.content ?? (typeof r === 'string' ? r : '');
@@ -619,6 +632,7 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
           tokens: Number(body.budget?.tokens ?? 400_000), tool_calls: Number(body.budget?.tool_calls ?? 60),
           wall_ms: Number(body.budget?.wall_ms ?? 3_600_000), spawn_depth: 2, fanout: 4,
         },
+        session: body.session ?? null, // user-facing context: reports post here; chat replies steer
         required_assets: [], allowed_tools: ['fs.read', 'fs.list', 'fs.write', 'fs.apply_diff', 'run.tests'],
         backend: { class: 'host-proc', target_os: 'linux', image_ref: null, escalation_reason: null, gpu_required: false, exclusive_host: false },
         model_requirements: { capabilities_ref: 'profile://local-small', context_tokens_min: 32000 },
@@ -679,11 +693,15 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
           });
         } finally { d.close(); }
       }
+      const steering = events
+        .filter((e) => e.kind === 'steering.injected' && e.payload?.task_id === id)
+        .map((e) => ({ seq: e.seq, text: e.payload?.text ?? '' }));
       json(res, 200, {
         id,
         goal: specEv?.payload?.spec?.goal ?? '',
         status: statusEv?.payload?.status ?? 'unknown',
-        steps, receipts, views,
+        steps, receipts, views, steering,
+        session: specEv?.payload?.spec?.session ?? null,
         workspace: 'workspaces/' + id,
       });
     },
@@ -769,6 +787,21 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
           version: cur?.asset?.version_hash ?? null,
           proposal: prop.proposal_id,
         });
+      } finally { d.close(); }
+    },
+
+    // ---- steering: owner guidance injected mid-run ------------------------
+    // Consumed by the task loop at the next step boundary and rendered into
+    // the compiled view's "Steering from owner" section.
+    'POST /api/tasks/:id/steer': async (req, res, url, params) => {
+      const id = decodeURIComponent(params.id);
+      const body = await readBody(req);
+      const text = String(body.text ?? '').trim();
+      if (!text) return json(res, 400, { error: 'steering text required' });
+      const d = openGraph();
+      try {
+        const ev = d.emit('steering.injected', { node_id: id, payload: { task_id: id, text, ts: Date.now() } });
+        json(res, 200, { injected: true, seq: ev.seq });
       } finally { d.close(); }
     },
 

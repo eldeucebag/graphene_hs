@@ -149,6 +149,12 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
   // The canonical UI can start real task loops: TaskLoop.admit -> runTaskLoop
   // (generateStep against the model stack -> grants-gated broker -> non-worker
   // acceptance) with budgets, receipts, and the ledger as the only truth.
+  // step 6 knob: optional dedicated worker binding for task loops
+  const workerBinding = (() => {
+    try { return yaml.load(readFileSync(join(HS, 'config.yaml'), 'utf8')).models?.worker_binding ?? null; }
+    catch { return null; }
+  })();
+
   const modelStack = (() => {
     try {
       const cfg = yaml.load(readFileSync(join(HS, 'config.yaml'), 'utf8'));
@@ -212,7 +218,7 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
         push('admitted ' + id + '  workspace=' + ws + '\n');
         const result = await runTaskLoop({
           daemon: d, loop, broker, spec, budget: budgetLedger, maxSteps, depth,
-          generate: (a) => generateStep({ ...a, router: modelStack.router, registry: modelStack.reg, profiles: modelStack.profiles, requirements: {}, maxTokens: 256, repairRetries: 2 }),
+          generate: (a) => generateStep({ ...a, router: modelStack.router, registry: modelStack.reg, profiles: modelStack.profiles, requirements: {}, maxTokens: 256, repairRetries: 2, forceBinding: workerBinding }),
         });
         push('steps: ' + result.steps.map((s) => (s.kind === 'tool' ? `tool:${s.name}:${s.ok}` : s.kind)).join(', ') + '\n');
         push('receipts: ' + JSON.stringify(result.receipts.map((r) => ({ ac: r.acceptance_id, result: r.result, by: r.executed_by_node }))) + '\n');
@@ -832,6 +838,50 @@ export function startServer({ projectRoot, publicDir, port = 8067, host = '0.0.0
       try {
         const ev = d.emit('steering.injected', { node_id: id, payload: { task_id: id, text, ts: Date.now() } });
         json(res, 200, { injected: true, seq: ev.seq });
+      } finally { d.close(); }
+    },
+
+    // ---- learning proposals: pending skill/memory proposals + curation ----
+    'GET /api/proposals': (req, res) => {
+      const { events } = readEvents(0);
+      const out = [];
+      for (const e of events) {
+        if (e.kind !== 'proposal.created') continue;
+        const p = e.payload ?? {};
+        out.push({
+          proposal_id: p.proposal_id, kind: p.kind, status: p.status, verified: p.verified,
+          evidence_refs: p.evidence_refs ?? [], review_node: p.review_node,
+          goal: (events.filter((x) => x.kind === 'spec.issued' && x.node_id === p.review_node?.replace(/^review_/, 'task_')).pop()?.payload?.spec?.goal ?? '').slice(0, 80),
+          created_seq: e.seq,
+        });
+      }
+      for (const e of events) {
+        if (e.kind !== 'mutation.committed' || e.payload?.type !== 'proposal_curated') continue;
+        const row = out.find((x) => x.proposal_id === e.payload.proposal_id);
+        if (row) row.status = e.payload.decision === 'publish' ? 'published' : e.payload.decision === 'reject' ? 'rejected' : 'merged';
+      }
+      json(res, 200, { proposals: out.slice(-40).reverse() });
+    },
+
+    'POST /api/proposals/:id/curate': async (req, res, url, params) => {
+      const body = await readBody(req);
+      const decision = String(body.decision ?? '');
+      if (!['publish', 'reject', 'merge'].includes(decision)) return json(res, 400, { error: 'decision must be publish|reject|merge' });
+      const { events } = readEvents(0);
+      const propEv = events.filter((e) => e.kind === 'proposal.created' && e.payload?.proposal_id === params.id).pop();
+      if (!propEv) return json(res, 404, { error: 'no such proposal' });
+      const reviewId = propEv.payload.review_node;
+      const reviewEv = events.filter((e) => e.kind === 'node.created' && e.node_id === reviewId).pop();
+      const rootId = reviewEv?.payload?.parent ?? 'root_1';
+      const evidenceRef = body.evidence_ref || propEv.payload?.evidence_refs?.[0] || null;
+      const { Learning } = await import('../assets/learning.js');
+      const d = openGraph();
+      try {
+        const learning = new Learning(d);
+        const out = learning.curate({ proposalId: params.id, rootId, decision, evidenceRef, reason: String(body.reason ?? 'webapp curation') });
+        json(res, 200, { curated: true, decision, asset: out?.asset?.asset_id ?? null, version: out?.asset?.version_hash ?? null });
+      } catch (e) {
+        json(res, 400, { error: String(e?.message ?? e) });
       } finally { d.close(); }
     },
 

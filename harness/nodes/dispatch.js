@@ -10,11 +10,13 @@
 // committed keys (§11.4); acceptance failure feeds the failed receipt back as
 // the next step's input, bounded (§10.1).
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { join, extname } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
 import { sha256, stableStringify, uuid } from '../util.js';
 import { TaskLoop } from './loop.js';
 import { soulSection } from '../souls/souls.js';
 import { readEventsReadOnly } from '../graph/events.js';
+import { Learning } from '../assets/learning.js';
 
 export class DispatchError extends Error {}
 
@@ -151,9 +153,93 @@ function reportToSession(daemon, spec, text) {
   });
 }
 
+function toolSummary(steps) {
+  const byName = {};
+  for (const t of steps.filter((x) => x.kind === 'tool')) byName[t.name] = (byName[t.name] ?? 0) + 1;
+  return Object.entries(byName).map(([n, c]) => `${n}×${c}`).join(', ') || 'none';
+}
+
+// step 4: visual artifacts — any image the worker left in the workspace is
+// stored as a drop and referenced in the report ("show me", automatically)
+function listImageDrops(daemon, root) {
+  if (!root) return [];
+  const out = [];
+  const exts = new Set(['.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp']);
+  const walk = (dir, depth) => {
+    if (depth > 3 || out.length >= 6) return;
+    let entries = [];
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p, depth + 1);
+      else if (exts.has(extname(p).toLowerCase())) {
+        try {
+          const buf = readFileSync(p);
+          const d = daemon.cas.put(buf);
+          out.push({ name: e.name, ref: `drop://sha256:${d.hash}`, bytes: buf.length });
+        } catch { /* unreadable image: skip */ }
+      }
+    }
+  };
+  walk(root, 0);
+  return out;
+}
+
+// step 3: blocked runs report with the last failing acceptance's excerpt
+function blockReport(daemon, spec, taskId, reason, receipts = []) {
+  let line = `⛔ run ${taskId} blocked: ${reason}`;
+  const lastFail = [...receipts].reverse().find((x) => x.result !== 'pass');
+  if (lastFail?.output_ref) {
+    const out = readDrop(daemon, lastFail.output_ref);
+    if (out) line += `\nlast failing acceptance ${lastFail.acceptance_id}: ${String(out.stdout ?? out.stderr ?? '').slice(0, 300)}`;
+  }
+  reportToSession(daemon, spec, line);
+}
+
+function distillRun(spec, taskId, steps, receipts) {
+  const procedure = steps.filter((s) => s.kind === 'tool' && s.ok !== false).map((s, i) => `${i + 1}. ${s.name} → ok`).join('\n');
+  const pitfalls = [
+    ...steps.filter((s) => s.kind === 'tool' && s.ok === false).map((s) => `- failed: ${s.name} — ${String(s.error ?? '').slice(0, 120)}`),
+    ...receipts.filter((r) => r.result !== 'pass').map((r) => `- acceptance ${r.acceptance_id} ${r.result}`),
+  ].join('\n') || '- none recorded';
+  return [
+    `# ${spec.goal}`, '',
+    `Distilled automatically from completed run ${taskId} (proposal — human curation required).`, '',
+    '## Procedure that passed', procedure || '(none)', '',
+    '## Pitfalls seen', pitfalls, '',
+  ].join('\n');
+}
+
+// step 2: auto-review on done — proposal-only; curation stays human
+function spawnAutoReview(daemon, spec, taskId, receipts, steps, transcriptRef) {
+  try {
+    const evidence = receipts.map((x) => x.output_ref).filter(Boolean);
+    if (!evidence.length || !transcriptRef) return null;
+    const rootId = daemon.state.nodes[taskId]?.parent ?? 'root_1';
+    const learning = new Learning(daemon);
+    const review = learning.spawnReview({ rootNode: rootId, taskId, transcriptRef, acceptanceRefs: evidence });
+    return learning.propose({
+      reviewNode: review.reviewId, kind: 'skill.create',
+      payload: {
+        core: {
+          asset_id: 'skill://task-' + taskId.replace(/^task_/, ''), class: 'skill', scope: 'project',
+          purpose: spec.goal, triggers: [],
+          required_tools: [...new Set(steps.filter((s) => s.kind === 'tool').map((s) => s.name))],
+        },
+        body: distillRun(spec, taskId, steps, receipts),
+        origin: { author: 'auto-review', license: null, source_ref: null },
+        references: [],
+      },
+      evidenceRefs: evidence, transcriptRef,
+    });
+  } catch {
+    return null; // learning is best-effort; the run's verdict stands
+  }
+}
+
 export async function runTaskLoop({
   daemon, loop, generate, broker, spec,
-  maxSteps = 12, viewWindow = 6, budget = null, runnerNode = null, depth = 0,
+  maxSteps = 12, viewWindow = 6, budget = null, runnerNode = null, depth = 0, stallMs = 240_000,
 }) {
   if (!spec?.acceptance?.length) throw new DispatchError('spec requires acceptance — nothing can verify done');
   if (!['admitted', 'running'].includes(loop.status)) {
@@ -172,7 +258,7 @@ export async function runTaskLoop({
   for (let step = 1; step <= maxSteps; step++) {
     if (budget?.exhausted?.(loop.id)) {
       loop.setState('blocked');
-      reportToSession(daemon, spec, '⛔ blocked: budget exhausted');
+      blockReport(daemon, spec, loop.id, 'budget exhausted');
       return { done: false, reason: 'budget_exhausted', steps, receipts: [], runner: runner.id };
     }
 
@@ -187,18 +273,25 @@ export async function runTaskLoop({
       payload: { step, view_hash: 'sha256:' + sha256(view.goal), view_ref: `drop://sha256:${vdrop.hash}` },
     });
 
-    const r = await generate({ nodeId: loop.id, view, daemon, budget });
+    // stall watchdog: a model call that exceeds the window blocks with a
+    // receipted reason instead of burning wall budget silently
+    let stallT = null;
+    const stallP = new Promise((res) => {
+      stallT = setTimeout(() => res({ blocked: `stall_watchdog: model call exceeded ${Math.round(stallMs / 1000)}s` }), stallMs);
+    });
+    const r = await Promise.race([generate({ nodeId: loop.id, view, daemon, budget }), stallP]);
+    clearTimeout(stallT);
 
     if (r.blocked) {
       loop.setState('blocked');
-      reportToSession(daemon, spec, `⛔ blocked: ${r.blocked}`);
+      blockReport(daemon, spec, loop.id, r.blocked);
       return { done: false, reason: r.blocked, decision: r.decision ?? null, steps, receipts: [], runner: runner.id };
     }
     if (r.schema_error) {
       steps.push({ kind: 'schema_error', error: r.schema_error });
       if (steps.filter((s) => s.kind === 'schema_error').length >= 3) {
         loop.setState('blocked');
-        reportToSession(daemon, spec, '⛔ blocked: repeated schema errors in step output');
+        blockReport(daemon, spec, loop.id, 'repeated schema errors in step output');
         return { done: false, reason: 'schema_error_budget', steps, receipts: [], runner: runner.id };
       }
       continue;
@@ -214,7 +307,7 @@ export async function runTaskLoop({
         const transcriptRef = writeTranscript(daemon, loop.id, steps, []);
         daemon.emit('claim.sent', { node_id: loop.id, payload: { kind, payload: claim.payload ?? {}, step, transcript_ref: transcriptRef } });
         loop.setState('blocked');
-        reportToSession(daemon, spec, `⛔ worker blocked itself: ${String(claim.payload?.reason ?? claim.payload?.note ?? '').slice(0, 200) || 'no reason given'}`);
+        blockReport(daemon, spec, loop.id, `worker blocked itself: ${String(claim.payload?.reason ?? claim.payload?.note ?? '').slice(0, 200) || 'no reason given'}`);
         return { done: false, reason: 'worker_blocked', claim, steps, receipts: [], transcriptRef, runner: runner.id };
       }
       if (kind === 'update') {
@@ -229,7 +322,6 @@ export async function runTaskLoop({
       loop.setState('verifying');
       if (allPass) {
         loop.setState('done');
-        reportToSession(daemon, spec, `✅ done: every acceptance criterion passed under independent re-run.`);
         const transcriptRef = writeTranscript(daemon, loop.id, steps, receipts);
         daemon.emit('claim.sent', {
           node_id: loop.id,
@@ -238,12 +330,26 @@ export async function runTaskLoop({
             acceptance_results: receipts.map((x) => ({ id: x.acceptance_id, result: x.result, executed_by: x.executed_by_node })),
           },
         });
-        return { done: true, reason: 'acceptance_passed', receipts, steps, transcriptRef, runner: runner.id };
+        // step 3+4: rich report with visual artifacts, step 2: auto-review
+        const images = listImageDrops(daemon, broker?.workspaceRoot);
+        const spend = budget?.spent?.(loop.id) ?? null;
+        reportToSession(daemon, spec, [
+          `✅ run ${loop.id} done — every acceptance criterion passed under independent re-run.`,
+          `goal: ${spec.goal}`,
+          `steps: ${steps.length} · tools: ${toolSummary(steps)}`,
+          `acceptance: ${receipts.map((x) => `${x.acceptance_id}=${x.result}`).join(', ')}`,
+          spend ? `spend: ${spend.tokens ?? '?'} tokens · ${spend.tool_calls ?? '?'} tool calls · ${spend.wall_ms ?? '?'} ms` : '',
+          `workspace: workspaces/${loop.id}`,
+          `transcript: ${transcriptRef}`,
+          ...(images.length ? [`visual artifacts: ${images.map((i) => `${i.name} → ${i.ref}`).join(', ')}`] : []),
+        ].filter(Boolean).join('\n'));
+        spawnAutoReview(daemon, spec, loop.id, receipts, steps, transcriptRef);
+        return { done: true, reason: 'acceptance_passed', receipts, steps, transcriptRef, images, runner: runner.id };
       }
       // critique-retry, bounded (§10.1): failed receipts feed back as input.
       if (critiques >= 2 || step >= maxSteps) {
         loop.setState('blocked');
-        reportToSession(daemon, spec, `⛔ blocked: acceptance still failing after bounded critique-retries`);
+        blockReport(daemon, spec, loop.id, 'acceptance still failing after bounded critique-retries', receipts);
         return { done: false, reason: 'acceptance_failed', receipts, steps, runner: runner.id };
       }
       critiques++;
@@ -276,7 +382,7 @@ export async function runTaskLoop({
         if (critiques >= 2) {
           loop.setState('running');
           loop.setState('blocked');
-          reportToSession(daemon, spec, '⛔ blocked: no progress — identical tool calls repeated');
+          blockReport(daemon, spec, loop.id, 'no progress — identical tool calls repeated');
           return { done: false, reason: 'no_progress', steps, receipts: [], runner: runner.id };
         }
         critiques++;
@@ -312,6 +418,6 @@ export async function runTaskLoop({
   }
 
   loop.setState('blocked');
-  reportToSession(daemon, spec, `⛔ blocked: step budget exhausted (${maxSteps} steps)`);
+  blockReport(daemon, spec, loop.id, `step budget exhausted (${maxSteps} steps)`);
   return { done: false, reason: 'step_budget_exhausted', steps, receipts: [], runner: runner.id };
 }

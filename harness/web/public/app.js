@@ -518,6 +518,24 @@ async function skillsEnter() {
   sl.innerHTML = `<div class="sk" data-soul="root"><div class="t">soul://root</div><div class="s">the constitution every tier inherits</div></div>`
     + souls.tiers.map((t) => `<div class="sk" data-soul="${esc(t.tier)}"><div class="t">soul://${esc(t.tier)}</div><div class="s">${esc(short(t.hash, 16))}</div></div>`).join('');
   $$('#soulslist .sk').forEach((sEl) => sEl.addEventListener('click', () => soulOpen(sEl.dataset.soul, souls, sEl)));
+  // pending learning proposals: publish/reject curation (evidence-bound gate)
+  try {
+    const { proposals } = await get('/api/proposals');
+    const pending = proposals.filter((p) => p.status === 'proposed' || p.status === 'proposed_unverified');
+    const el = $('#proposals');
+    el.innerHTML = pending.length ? pending.map((p) => `<div class="art">
+      <div class="t">${esc(p.proposal_id)} · ${esc(p.kind)}${p.verified ? '' : ' · unverified'}</div>
+      <div class="s">${esc(p.goal || '')} · ${(p.evidence_refs ?? []).length} evidence ref(s)</div>
+      <div style="margin-top:var(--sp-1);display:flex;gap:var(--sp-2)">
+        <button class="btn mini" data-curate="publish" data-id="${esc(p.proposal_id)}">publish</button>
+        <button class="btn mini warn" data-curate="reject" data-id="${esc(p.proposal_id)}">reject</button>
+      </div></div>`).join('')
+      : '<div class="empty">no pending proposals</div>';
+    $$('#proposals [data-curate]').forEach((b) => b.addEventListener('click', async () => {
+      try { await send('POST', '/api/proposals/' + encodeURIComponent(b.dataset.id) + '/curate', { decision: b.dataset.curate }); skillsEnter(); }
+      catch (e) { alert('curation failed: ' + e.message); }
+    }));
+  } catch { /* offline */ }
 }
 function soulOpen(tier, souls, el) {
   $$('#soulslist .sk').forEach((x) => x.classList.remove('active')); el.classList.add('active');
